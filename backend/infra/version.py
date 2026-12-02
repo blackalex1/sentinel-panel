@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-PANEL_VERSION_FALLBACK = "0.0.10"
+PANEL_VERSION_FALLBACK = "0.0.11"
 
 
 def _resolve_panel_version() -> str:
