@@ -184,7 +184,7 @@ function renderClientsModalTable() {
 export async function openClientsModal(inboundId) {
     setActiveInboundId(inboundId);
     currentModalInboundId = inboundId;
-    editModeClientEmail = null; // Reset edit mode on modal open
+    setEditModeEmail(null); // Reset edit mode on modal open
     
     const chartContainer = document.getElementById("client-traffic-chart-container");
     if (chartContainer) chartContainer.style.display = "none";
@@ -195,7 +195,7 @@ export async function openClientsModal(inboundId) {
     const ib = inboundsRes.obj.find(x => x.id === inboundId);
     if (!ib) return;
     
-    activeInboundProtocol = ib.protocol;
+    setActiveInboundProtocol(ib.protocol);
     document.getElementById("clients-modal-ib-remark").innerText = ib.remark;
     
     // Query online clients

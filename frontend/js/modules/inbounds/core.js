@@ -244,7 +244,7 @@ export function populateFormFromJson(payload) {
     }
     
     if (settings.clients) {
-        originalClients = settings.clients;
+        setOriginalClients(settings.clients);
     }
     
     updateFormToggles();
@@ -340,7 +340,7 @@ export async function openEditInboundModal(id) {
     const streamSettings = JSON.parse(target.streamSettings || "{}");
     const sniffing = JSON.parse(target.sniffing || "{}");
     
-    originalClients = settings.clients || [];
+    setOriginalClients(settings.clients || []);
     
     // Expiry and total limits
     document.getElementById("ib-total").value = target.total ? (target.total / (1024 * 1024 * 1024)) : 0;
