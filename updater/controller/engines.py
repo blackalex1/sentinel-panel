@@ -47,6 +47,24 @@ class ProxyEngineManager:
 
         os.makedirs(self.bin_dir, exist_ok=True)
 
+    @staticmethod
+    def _apply_linux_core_caps(target_bin: str) -> None:
+        """Grants minimal net capabilities when updater runs as root on Linux."""
+        if platform.system() != "Linux" or not hasattr(os, "geteuid") or os.geteuid() != 0:
+            return
+        setcap_bin = shutil.which("setcap")
+        if not setcap_bin:
+            return
+        try:
+            subprocess.run(  # nosec B603
+                [setcap_bin, "cap_net_bind_service,cap_net_admin=+ep", os.path.realpath(target_bin)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except Exception:
+            pass
+
     def _get_platform_info(self) -> Tuple[str, str, str]:
         """Detects OS, Arch for singbox, and Arch for xray."""
         system = platform.system().lower()
@@ -191,6 +209,7 @@ class ProxyEngineManager:
                     except Exception:
                         pass
                 os.replace(tmp_target, target_bin)
+                self._apply_linux_core_caps(target_bin)
                 log_success(f"Sing-box {tag} установлен -> {target_bin}")
                 return True
         except Exception as e:
@@ -255,6 +274,7 @@ class ProxyEngineManager:
                         os.replace(tmp_file, target_file)
 
             if os.path.isfile(target_bin) and os.path.getsize(target_bin) > 0:
+                self._apply_linux_core_caps(target_bin)
                 log_success(f"Xray-core {tag} установлен -> {target_bin}")
                 return True
         except Exception as e:

@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
 from backend.config import settings, BASE_DIR
+from backend.infra.capabilities import clear_ambient_capabilities
 from backend.database import init_db
 from backend.cores.xray import start_xray, stop_xray, query_traffic_stats
 from backend.cores.hysteria import start_hysteria, stop_hysteria, query_hysteria_traffic
@@ -22,6 +23,10 @@ from backend.auth import decoy_response, handle_decoy_route, DecoyException
 # Настройка логирования — уровень берётся из config/.env (LOG_LEVEL=INFO по умолчанию)
 _log_level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
 logging.basicConfig(level=_log_level, format="%(asctime)s - %(levelname)s - %(message)s")
+
+# Drop any inherited ambient capabilities from Python so non-core child tools run unprivileged
+# while preserving CapPrm/CapEff for ACME port 80 and sentinel-core proxy core propagation.
+clear_ambient_capabilities()
 
 # Фоновые задачи
 polling_task = None

@@ -1141,6 +1141,7 @@
     "validate_hop_port_occupied_by_panel": "Hop port {port} is occupied by web management panel",
     "validate_port_tcp_busy_os": "Port {port} (TCP) is already in use by another OS process (e.g., Nginx/SSH)",
     "validate_port_udp_busy_os": "Port {port} (UDP) is already in use by another OS process",
+    "validate_port_permission_denied": "Insufficient privileges to bind port {port} (requires CAP_NET_BIND_SERVICE or root for ports < 1024)",
     "validate_hop_port_udp_busy_os": "Hop port {port} (UDP) is already in use by another OS process",
     "failed_to_find_free_port": "Failed to find an available port",
     "outbound_name_proto_tag_required": "Name, protocol, and tag are required",

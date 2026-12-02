@@ -235,6 +235,9 @@ def download_hysteria_core(download_url: str = None):
                 logging.warning(f"Could not remove old Hysteria binary before replacing: {e}")
         
         shutil.move(str(temp_bin_path), str(HYSTERIA_BIN_PATH))
+        if not IS_WINDOWS:
+            from backend.infra.capabilities import apply_core_capabilities
+            apply_core_capabilities(HYSTERIA_BIN_PATH, "hysteria2")
         logging.info("Hysteria core successfully verified and installed.")
     finally:
         if temp_bin_path.exists():

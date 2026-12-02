@@ -136,12 +136,16 @@ def validate_inbound_port_collision(
                 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                     s.settimeout(0.5)
                     s.bind(("0.0.0.0", port))
+            except PermissionError:
+                return t("validate_port_permission_denied", lang=lang, category="backend", port=port)
             except OSError:
                 return t("validate_port_tcp_busy_os", lang=lang, category="backend", port=port)
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.settimeout(0.5)
                 s.bind(("0.0.0.0", port))
+        except PermissionError:
+            return t("validate_port_permission_denied", lang=lang, category="backend", port=port)
         except OSError:
             return t("validate_port_udp_busy_os", lang=lang, category="backend", port=port)
 
@@ -153,6 +157,8 @@ def validate_inbound_port_collision(
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.settimeout(0.5)
                 s.bind(("0.0.0.0", hp))
+        except PermissionError:
+            return t("validate_port_permission_denied", lang=lang, category="backend", port=hp)
         except OSError:
             return t("validate_hop_port_udp_busy_os", lang=lang, category="backend", port=hp)
 

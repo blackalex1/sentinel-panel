@@ -454,7 +454,14 @@ fi
 # 9. Download header file
 download_asset "sentinel-core.h" "$BIN_DIR/sentinel-core.h" 0 || true
 
-# 10. Verification
+# 10. Apply minimal capabilities when installed as root on Linux
+if [ "$OS" = "linux" ] && [ "$(id -u)" -eq 0 ] && command -v setcap &>/dev/null; then
+    if [ -f "$DEST_BIN" ] && [ ! -L "$DEST_BIN" ]; then
+        setcap 'cap_net_bind_service,cap_net_admin=+ep' "$DEST_BIN" 2>/dev/null || true
+    fi
+fi
+
+# 11. Verification
 if [ -x "$DEST_BIN" ] || [ -f "$DEST_BIN" ]; then
     echo "[+] Проверка работоспособности sentinel-core..."
     if "$DEST_BIN" version &>/dev/null || "$DEST_BIN" --help &>/dev/null || "$DEST_BIN" preset list &>/dev/null; then

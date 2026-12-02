@@ -37,6 +37,42 @@ fi
 
 chmod +x "$SCRIPT_DIR/bin"/* 2>/dev/null || true
 
+# Apply minimal network capabilities on Linux when running as root; warn clearly otherwise.
+if [ "$(uname -s)" = "Linux" ]; then
+    if [ "$EUID" -eq 0 ] && command -v setcap &>/dev/null; then
+        CANON_BIN_DIR="$(readlink -f "$SCRIPT_DIR/bin" 2>/dev/null || echo "$SCRIPT_DIR/bin")"
+        for bin_file in "$CANON_BIN_DIR"/sing-box "$CANON_BIN_DIR"/sing-box-* "$CANON_BIN_DIR"/xray "$CANON_BIN_DIR"/xray-* \
+                        "$CANON_BIN_DIR"/hysteria "$CANON_BIN_DIR"/hysteria-* "$CANON_BIN_DIR"/sentinel-core "$CANON_BIN_DIR"/sentinel-core-*; do
+            [ -e "$bin_file" ] || continue
+            case "${bin_file##*/}" in
+                *.json|*.log|*.txt|*.md|*.tmp|*.dat|*.srs|*.crt|*.key|*.gz|*.zip|*.tar|*.db|*.sqlite|*.so|*.so.*|*.h|*.dll|*.exe|*.cmd|*.ps1|*.vbs|*.sni)
+                    continue
+                    ;;
+            esac
+            REAL_BIN="$(readlink -f "$bin_file" 2>/dev/null || echo "")"
+            case "$REAL_BIN" in
+                "$CANON_BIN_DIR"/*)
+                    if [ -f "$REAL_BIN" ] && [ ! -L "$REAL_BIN" ]; then
+                        setcap 'cap_net_bind_service,cap_net_admin=+ep' "$REAL_BIN" 2>/dev/null || true
+                    fi
+                    ;;
+            esac
+        done
+        REAL_PY="$(readlink -f "$(command -v python 2>/dev/null || command -v python3 2>/dev/null)" 2>/dev/null || true)"
+        if [ -n "$REAL_PY" ] && [ -f "$REAL_PY" ] && [ ! -L "$REAL_PY" ] && [ "$(stat -c '%u' "$REAL_PY" 2>/dev/null || echo 1)" = "0" ]; then
+            setcap 'cap_net_bind_service,cap_net_admin=+ep' "$REAL_PY" 2>/dev/null || true
+        fi
+    elif [ "$EUID" -ne 0 ]; then
+        UNPRIV_START="$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)"
+        if [ "${UNPRIV_START:-1024}" -gt 443 ] && [ -f "$SCRIPT_DIR/bin/sing-box" ]; then
+            if ! command -v getcap &>/dev/null || ! getcap "$SCRIPT_DIR/bin/sing-box" 2>/dev/null | grep -q "cap_net_bind_service"; then
+                echo "[!] Примечание: запуск от обычного пользователя без root. Для портов < 1024 (например, 443/80) выполните:"
+                echo "    sudo setcap 'cap_net_bind_service,cap_net_admin=+ep' '$SCRIPT_DIR/bin/sing-box' '$SCRIPT_DIR/bin/xray'"
+            fi
+        fi
+    fi
+fi
+
 export PYTHONPATH="$SCRIPT_DIR:${PYTHONPATH:-}"
 
 echo "[+] Настройка фоновой службы хост-агента Sentinel..."

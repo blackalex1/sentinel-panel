@@ -386,4 +386,27 @@ fi
 # Ensure all binaries in bin are executable
 chmod +x "$BIN_DIR"/* 2>/dev/null || true
 
+# Grant minimal network capabilities when run as root on Linux (so non-root runtime can bind <1024 ports)
+if [ "$OS" = "linux" ] && [ "$(id -u)" -eq 0 ] && command -v setcap &>/dev/null; then
+    CANON_BIN_DIR="$(readlink -f "$BIN_DIR" 2>/dev/null || echo "$BIN_DIR")"
+    for bin_file in "$CANON_BIN_DIR"/sing-box "$CANON_BIN_DIR"/sing-box-* "$CANON_BIN_DIR"/singbox "$CANON_BIN_DIR"/singbox-* \
+                    "$CANON_BIN_DIR"/xray "$CANON_BIN_DIR"/xray-* \
+                    "$CANON_BIN_DIR"/hysteria "$CANON_BIN_DIR"/hysteria-* "$CANON_BIN_DIR"/hysteria2 "$CANON_BIN_DIR"/hysteria2-*; do
+        [ -e "$bin_file" ] || continue
+        case "${bin_file##*/}" in
+            *.json|*.log|*.txt|*.md|*.tmp|*.dat|*.srs|*.crt|*.key|*.gz|*.zip|*.tar|*.db|*.sqlite|*.so|*.so.*|*.h|*.dll|*.exe|*.cmd|*.ps1|*.vbs|*.sni)
+                continue
+                ;;
+        esac
+        REAL_BIN="$(readlink -f "$bin_file" 2>/dev/null || echo "")"
+        case "$REAL_BIN" in
+            "$CANON_BIN_DIR"/*)
+                if [ -f "$REAL_BIN" ] && [ ! -L "$REAL_BIN" ]; then
+                    setcap 'cap_net_bind_service,cap_net_admin=+ep' "$REAL_BIN" 2>/dev/null || true
+                fi
+                ;;
+        esac
+    done
+fi
+
 exit 0

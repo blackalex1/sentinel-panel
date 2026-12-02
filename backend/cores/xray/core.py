@@ -234,6 +234,8 @@ def download_xray_core(download_url: str = None, before_replace=None):
                 os.chmod(XRAY_BIN_PATH, 0o755)  # nosec B103
             except Exception:
                 pass
+            from backend.infra.capabilities import apply_core_capabilities
+            apply_core_capabilities(XRAY_BIN_PATH, "xray")
                 
         logging.info("Xray core successfully verified and installed.")
     finally:

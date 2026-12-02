@@ -249,6 +249,8 @@ def download_singbox_core(download_url: str = None):
                 os.chmod(SINGBOX_BIN_PATH, 0o755)
             except Exception:
                 pass
+            from backend.infra.capabilities import apply_core_capabilities
+            apply_core_capabilities(SINGBOX_BIN_PATH, "sing-box")
 
         logging.info("Sing-box core successfully verified and installed.")
     finally:

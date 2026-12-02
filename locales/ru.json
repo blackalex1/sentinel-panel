@@ -1141,6 +1141,7 @@
     "validate_hop_port_occupied_by_panel": "Hop-порт {port} занят веб-панелью управления",
     "validate_port_tcp_busy_os": "Порт {port} (TCP) уже занят другим процессом в ОС (например, Nginx/SSH)",
     "validate_port_udp_busy_os": "Порт {port} (UDP) уже занят другим процессом в ОС",
+    "validate_port_permission_denied": "Недостаточно прав для привязки порта {port} (для портов < 1024 требуется CAP_NET_BIND_SERVICE или root)",
     "validate_hop_port_udp_busy_os": "Hop-порт {port} (UDP) уже занят другим процессом в ОС",
     "failed_to_find_free_port": "Не удалось подобрать свободный порт",
     "outbound_name_proto_tag_required": "Название, протокол и тег обязательны",
