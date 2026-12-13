@@ -1,0 +1,96 @@
+import { UI_ELEMENT_KINDS as K } from "../../runtime.js";
+import { BUTTON_SIZES as S, BUTTON_VARIANTS as B, FIELD_CONTROLS as C } from "../../primitives.js";
+
+export const loginFacade = {
+    overlay: {
+        kind: K.OVERLAY,
+        section: "login",
+        component: "index.html",
+        description: "Authentication overlay container",
+    },
+    form: {
+        kind: K.FORM,
+        section: "login",
+        component: "index.html",
+        event: "submit",
+        description: "Login & 2FA submission form",
+    },
+    credentialsGroup: {
+        kind: K.CONTAINER,
+        section: "login",
+        component: "index.html",
+        description: "Wrapper for username & password fields",
+    },
+    username: {
+        kind: K.FIELD,
+        section: "login",
+        component: "index.html",
+        valueType: "string",
+        control: C.TEXT,
+        description: "Admin username input",
+    },
+    password: {
+        kind: K.FIELD,
+        section: "login",
+        component: "index.html",
+        valueType: "password",
+        control: C.PASSWORD,
+        description: "Admin password input",
+    },
+    twoFaGroup: {
+        kind: K.CONTAINER,
+        section: "login",
+        component: "index.html",
+        description: "2FA verification step container",
+    },
+    totpGroup: {
+        kind: K.CONTAINER,
+        section: "login",
+        component: "index.html",
+        description: "TOTP authenticator code wrapper",
+    },
+    totpCode: {
+        kind: K.FIELD,
+        section: "login",
+        component: "index.html",
+        valueType: "string",
+        control: C.TEXT,
+        description: "6-digit TOTP code input",
+    },
+    twoFaDivider: {
+        kind: K.CONTAINER,
+        section: "login",
+        component: "index.html",
+        description: "Divider between TOTP and Telegram 2FA",
+    },
+    tgTwoFaMessage: {
+        kind: K.CONTAINER,
+        section: "login",
+        component: "index.html",
+        description: "Waiting for Telegram 2FA approval indicator",
+    },
+    backBtn: {
+        kind: K.ACTION,
+        section: "login",
+        component: "index.html",
+        event: "click",
+        variant: B.SECONDARY,
+        size: S.BLOCK,
+        description: "Return from 2FA step to credentials",
+    },
+    submitBtn: {
+        kind: K.ACTION,
+        section: "login",
+        component: "index.html",
+        event: "click",
+        variant: B.PRIMARY,
+        size: S.BLOCK,
+        description: "Submit login or 2FA form",
+    },
+    errorText: {
+        kind: K.TEXT,
+        section: "login",
+        component: "index.html",
+        description: "Login error message container",
+    },
+};

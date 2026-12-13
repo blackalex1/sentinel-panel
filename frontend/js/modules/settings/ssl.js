@@ -1,13 +1,14 @@
 import { apiFetch } from "../../api.js";
 import { showToast } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { t, tHtml } from "../../i18n.js";
+import { ui } from "../../../facade/index.js";
 
 export function setupSslListeners() {
-    const btnGenerateSsl = document.getElementById("btn-generate-ssl");
+    const btnGenerateSsl = ui.el("settings.network.generateSslBtn");
     if (btnGenerateSsl) {
         btnGenerateSsl.addEventListener("click", async () => {
-            const domain = document.getElementById("setting-ssl-domain").value.trim();
-            const email = document.getElementById("setting-ssl-email").value.trim();
+            const domain = (ui.getValue("settings.network.sslDomain") || "").trim();
+            const email = (ui.getValue("settings.network.sslEmail") || "").trim();
             
             if (!domain) {
                 showToast(t("ssl_fill_fields", "Пожалуйста, укажите домен для выпуска сертификата"), "warning");
@@ -15,7 +16,7 @@ export function setupSslListeners() {
             }
             
             btnGenerateSsl.disabled = true;
-            btnGenerateSsl.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${t("ssl_btn_issuing", "Выпускается...")}`;
+            btnGenerateSsl.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${tHtml("ssl_btn_issuing", "Выпускается...")}`;
             showToast(t("ssl_issue_started", "Запущен процесс автоматического выпуска SSL. Это может занять до 1 минуты."), "info");
             
             const res = await apiFetch("/api/ssl/generate", {
@@ -25,7 +26,7 @@ export function setupSslListeners() {
             });
             
             btnGenerateSsl.disabled = false;
-            btnGenerateSsl.innerHTML = `<i class="fa-solid fa-shield-halved"></i> ${t("ssl_btn_issue", "Выпустить сертификат")}`;
+            btnGenerateSsl.innerHTML = `<i class="fa-solid fa-shield-halved"></i> ${tHtml("ssl_btn_issue", "Выпустить сертификат")}`;
             
             if (res && res.success) {
                 showToast(t("ssl_issue_success", "SSL-сертификат успешно выпущен и установлен!"));

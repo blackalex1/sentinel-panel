@@ -1,0 +1,22 @@
+{
+  "id": "default",
+  "name": "Cyber Glass (Default)",
+  "name_i18n": {
+    "ru": "Cyber Glass (Стандартная)",
+    "en": "Cyber Glass (Default)"
+  },
+  "description": "Signature dark glassmorphism theme with frosted panels and neon accents.",
+  "description_i18n": {
+    "ru": "Фирменное тёмное оформление с матовым стеклом и неоновыми акцентами.",
+    "en": "Signature dark glassmorphism theme with frosted panels and neon accents."
+  },
+  "mode": "builtin",
+  "replaceDefaultStyles": false,
+  "stylesheets": [
+    "themes/default/css/style.css",
+    "themes/default/css/pages/dashboard.css",
+    "themes/default/css/pages/inbounds.css",
+    "themes/default/css/pages/settings.css",
+    "themes/default/css/pages/routing.css"
+  ]
+}

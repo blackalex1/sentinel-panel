@@ -1,5 +1,6 @@
 // Shared UI Utility functions
-import { translatePage, t } from "./i18n.js";
+import { translatePage, t, escapeHtml as _escapeHtml } from "./i18n.js";
+import { ui } from "../facade/index.js";
 
 window.addEventListener("show-toast", (e) => {
     if (e.detail) {
@@ -8,8 +9,13 @@ window.addEventListener("show-toast", (e) => {
     }
 });
 
+export function escapeHtml(value) {
+    return _escapeHtml(value);
+}
+
+
 export function showToast(text, type = "success") {
-    const container = document.getElementById("toast-container");
+    const container = ui.el("shared.toastContainer");
     if (!container) return;
     
     const toast = document.createElement("div");
@@ -19,7 +25,13 @@ export function showToast(text, type = "success") {
     if (type === "error") icon = "fa-circle-xmark";
     else if (type === "info") icon = "fa-circle-info";
     
-    toast.innerHTML = `<i class="fa-solid ${icon}"></i> <span>${text}</span>`;
+    const iconEl = document.createElement("i");
+    iconEl.className = `fa-solid ${icon}`;
+    const textEl = document.createElement("span");
+    textEl.textContent = String(text ?? "");
+    toast.appendChild(iconEl);
+    toast.appendChild(document.createTextNode(" "));
+    toast.appendChild(textEl);
     container.appendChild(toast);
     
     setTimeout(() => {
@@ -43,39 +55,6 @@ export function generateUUID() {
         var r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);
         return v.toString(16);
     });
-}
-
-import { enhanceAllSelects } from "./components/customSelect.js";
-
-export const loadedComponents = new Set();
-
-export async function loadComponent(id, filePath, targetSelector) {
-    if (loadedComponents.has(id)) return true;
-    
-    try {
-        const response = await fetch(filePath);
-        if (!response.ok) throw new Error(`Failed to load component ${id}`);
-        const html = await response.text();
-        const target = document.querySelector(targetSelector);
-        if (target) {
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(html, "text/html");
-            while (doc.body.firstChild) {
-                target.appendChild(doc.body.firstChild);
-            }
-            loadedComponents.add(id);
-            try {
-                translatePage();
-            } catch (e) {}
-            try {
-                enhanceAllSelects(target);
-            } catch (e) {}
-            return true;
-        }
-    } catch (err) {
-        console.error('Error loading component', id, err);
-    }
-    return false;
 }
 
 export function showConfirmDialog(options) {
@@ -126,6 +105,7 @@ export function showConfirmDialog(options) {
         // Overlay Modal Container
         const modal = document.createElement("div");
         modal.id = "custom-confirm-modal";
+        ui.applyContract(modal, "shared.confirmModal");
         modal.className = "modal active custom-confirm-overlay";
         modal.style.position = "fixed";
         modal.style.top = "0";
@@ -352,6 +332,95 @@ export function showAlertModal(options) {
         type: opts.type || "info",
         okText: opts.okText || t("confirm_ok_btn", "Понятно"),
         cancelText: null
+    });
+}
+
+/**
+ * Closes a modal when clicking directly on its backdrop overlay while ignoring
+ * text-selection drags that start inside the modal card and end outside.
+ */
+export function bindModalBackdropClose(modalKey) {
+    const modal = ui.el(modalKey);
+    if (!modal || modal.dataset?.backdropCloseBound === "true") return;
+    if (modal.dataset) modal.dataset.backdropCloseBound = "true";
+
+    let pointerDownInsideCard = false;
+    modal.addEventListener("mousedown", (e) => {
+        pointerDownInsideCard = e.target !== modal;
+    });
+    modal.addEventListener("click", (e) => {
+        const startedInside = pointerDownInsideCard;
+        pointerDownInsideCard = false;
+        if (!startedInside && e.target === modal) {
+            ui.closeModal(modalKey);
+        }
+    });
+}
+
+let globalModalBackdropBound = false;
+
+function isModalBackdropTarget(target) {
+    if (!target) return false;
+    if (target.classList && target.classList.contains("modal")) return true;
+    if (typeof target.getAttribute === "function" && target.getAttribute("data-ui-kind") === "modal") return true;
+    return false;
+}
+
+function findEnclosingModal(target) {
+    if (!target) return null;
+    if (isModalBackdropTarget(target)) return target;
+    if (typeof target.closest === "function") {
+        return target.closest('.modal, [data-ui-kind="modal"]');
+    }
+    let cur = target.parentElement || target.parentNode || null;
+    while (cur) {
+        if (isModalBackdropTarget(cur)) return cur;
+        cur = cur.parentElement || cur.parentNode || null;
+    }
+    return null;
+}
+
+/**
+ * Enables click-outside-to-close for every modal across the panel while
+ * preserving inner clicks, selection drags, and overlay/confirm dialogs.
+ */
+export function bindGlobalModalBackdropClose() {
+    if (globalModalBackdropBound || typeof document === "undefined") return;
+    globalModalBackdropBound = true;
+
+    let pointerDownInsideModalContent = false;
+
+    document.addEventListener("mousedown", (e) => {
+        const target = e.target;
+        const enclosingModal = findEnclosingModal(target);
+        pointerDownInsideModalContent = Boolean(enclosingModal && target !== enclosingModal);
+    });
+
+    document.addEventListener("click", (e) => {
+        const startedInside = pointerDownInsideModalContent;
+        pointerDownInsideModalContent = false;
+        if (startedInside) return;
+
+        const target = e.target;
+        if (!isModalBackdropTarget(target)) return;
+        const isOpen = Boolean(
+            (target.classList && target.classList.contains("active")) ||
+            (typeof target.getAttribute === "function" && target.getAttribute("data-state") === "open")
+        );
+        if (!isOpen) return;
+
+        // Custom confirm modal resolves its Promise via its own backdrop handler.
+        if (target.id === "custom-confirm-modal") return;
+
+        if (target.id === "backup-pwd-setup-modal") {
+            const closeBtn = typeof target.querySelector === "function" ? target.querySelector("#backup-pwd-setup-close") : null;
+            if (closeBtn && typeof closeBtn.click === "function") {
+                closeBtn.click();
+                return;
+            }
+        }
+
+        ui.closeModalElement(target);
     });
 }
 

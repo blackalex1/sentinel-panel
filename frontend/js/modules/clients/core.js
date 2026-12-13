@@ -1,8 +1,16 @@
 import { apiFetch } from "../../api.js";
-import { showToast, formatBytes, showConfirmDialog } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { showToast, formatBytes, showConfirmDialog, escapeHtml } from "../../ui.js";
+import { t, tHtml } from "../../i18n.js";
 import { showClientTrafficChart } from "./chart.js";
 import { openEditClientModal } from "./form.js";
+import { ui } from "../../../facade/index.js";
+import {
+    sanitizeEmailId,
+    isClientOnline,
+    formatClientStatusHtml,
+    formatClientLimitsHtml,
+    formatClientExpiry,
+} from "../shared/client_presenter.js";
 
 import {
     activeInboundId,
@@ -33,7 +41,7 @@ let currentModalClientsData = [];
 let isClientsHeaderSortInit = false;
 
 function renderClientsModalTable() {
-    const tableBody = document.getElementById("clients-table-body");
+    const tableBody = ui.el("clientsModal.tableBody");
     if (!tableBody) return;
     tableBody.innerHTML = "";
     const inboundId = currentModalInboundId;
@@ -80,17 +88,15 @@ function renderClientsModalTable() {
     });
     
     // Update headers UI
-    const modalHeaders = document.querySelectorAll("#clients-modal th[data-sort]");
+    const modalHeaders = ui.all("clientsModal.sortHeaders");
     modalHeaders.forEach(th => {
         const col = th.getAttribute("data-sort");
         const iconSpan = th.querySelector(".sort-icon");
-        if (col === currentClientsSortCol) {
-            th.style.color = "var(--accent-cyan, #00f0ff)";
-            if (iconSpan) iconSpan.innerText = currentClientsSortDir === "asc" ? "▲" : "▼";
-        } else {
-            th.style.color = "";
-            if (iconSpan) iconSpan.innerText = "↕";
+        const isActive = col === currentClientsSortCol;
+        if (typeof th.setAttribute === "function") {
+            th.setAttribute("data-sort-active", isActive ? "true" : "false");
         }
+        if (iconSpan) iconSpan.innerText = isActive ? (currentClientsSortDir === "asc" ? "▲" : "▼") : "↕";
     });
     
     if (!isClientsHeaderSortInit) {
@@ -109,76 +115,91 @@ function renderClientsModalTable() {
         isClientsHeaderSortInit = true;
     }
     
-    sorted.forEach(({ c, stats, isOnline }) => {
-        let statusHtml = "";
-        if (!c.enable) {
-            const reasonStr = stats.blockReason || c.blockReason || t("client_status_blocked", "Заблокирован");
-            statusHtml = `<span class="badge inactive" title="${t("client_block_reason_title", "Причина")}: ${reasonStr}" style="cursor: help;">${t("client_status_blocked", "Бан ⚠️")}</span>`;
-        } else if (isOnline) {
-            statusHtml = `<span class="badge" style="background: rgba(46, 213, 115, 0.15); color: #2ed573; box-shadow: 0 0 8px rgba(46, 213, 115, 0.2);"><span style="display: inline-block; width: 6px; height: 6px; background: #2ed573; border-radius: 50%; margin-right: 6px; vertical-align: middle;"></span>${t("client_status_online", "Онлайн")}</span>`;
+    ui.renderList("clientsModal.tableBody", sorted, ({ c, stats, isOnline }, _idx, tplRoot) => {
+        const safeEmailHtml = escapeHtml(c.email);
+        const safeEmailId = sanitizeEmailId(c.email);
+        const blockReason = stats.blockReason || c.blockReason || "";
+        const statusHtml = formatClientStatusHtml(c.enable, isOnline, blockReason);
+        const limitText = formatClientLimitsHtml(c.totalGB, c.limitIp);
+        const expiryDate = formatClientExpiry(c.expiryTime);
+
+        let tr = null;
+        if (tplRoot) {
+            ui.fillTemplate(tplRoot, {
+                text: {
+                    email: c.email,
+                    blockReason,
+                    up: formatBytes(stats.up),
+                    down: formatBytes(stats.down),
+                    expiry: expiryDate,
+                },
+                html: {
+                    status: statusHtml,
+                    limits: limitText,
+                },
+                values: {
+                    toggle: Boolean(c.enable),
+                },
+                states: {
+                    status: !c.enable ? "disabled" : (isOnline ? "online" : "offline"),
+                },
+            });
+            tr = tplRoot;
         } else {
-            statusHtml = `<span class="badge" style="background: rgba(255, 255, 255, 0.05); color: var(--text-secondary);"><span style="display: inline-block; width: 6px; height: 6px; background: var(--text-muted); border-radius: 50%; margin-right: 6px; vertical-align: middle; opacity: 0.5;"></span>${t("client_status_offline", "Офлайн")}</span>`;
+            let statusCol = `
+                <div style="display: flex; flex-direction: column; gap: 4px;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <label class="switch-toggle mini-switch" style="transform: scale(0.8); transform-origin: left center; width: 46px; height: 24px; margin-bottom: 0;">
+                            <input type="checkbox" data-action="toggle" id="toggle-client-${inboundId}-${safeEmailId}" ${c.enable ? 'checked' : ''}>
+                            <span class="switch-slider"></span>
+                        </label>
+                        ${statusHtml}
+                    </div>
+            `;
+            if (!c.enable && blockReason) {
+                const safeBlockReason = escapeHtml(blockReason);
+                statusCol += `<span style="font-size: 11px; color: var(--accent-rose); opacity: 0.9; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${safeBlockReason}">${safeBlockReason}</span>`;
+            }
+            statusCol += `</div>`;
+
+            tr = document.createElement("tr");
+            tr.innerHTML = `
+                <td class="client-email-cell" title="${safeEmailHtml}"><strong>${safeEmailHtml}</strong></td>
+                <td>${statusCol}</td>
+                <td><span style="display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;"><i class="fa-solid fa-arrow-up" style="color: var(--accent-purple, #8a92e6); font-size: 11px;"></i> ${formatBytes(stats.up)} <span style="opacity: 0.4;">|</span> <i class="fa-solid fa-arrow-down" style="color: var(--accent-green, #38b266); font-size: 11px;"></i> ${formatBytes(stats.down)}</span></td>
+                <td>${limitText}</td>
+                <td>${expiryDate}</td>
+                <td>
+                    <div class="actions-group">
+                        <button class="table-action-btn chart-btn" data-action="chart" id="btn-chart-${inboundId}-${safeEmailId}" title="${tHtml("clients_traffic_chart_btn", "График")}"><i class="fa-solid fa-chart-line"></i></button>
+                        <button class="table-action-btn reset-btn" data-action="reset" id="btn-reset-${inboundId}-${safeEmailId}" title="${tHtml("clients_reset_traffic_btn", "Сбросить трафик")}"><i class="fa-solid fa-rotate-right"></i></button>
+                        <button class="table-action-btn links-btn" data-action="links" id="btn-links-${inboundId}-${safeEmailId}" title="${tHtml("links_modal_title", "Ссылки подключения")}"><i class="fa-solid fa-qrcode"></i></button>
+                        <button class="table-action-btn edit-btn" data-action="edit" id="btn-edit-${inboundId}-${safeEmailId}" title="${tHtml("inbound_btn_edit", "Редактировать")}"><i class="fa-regular fa-pen-to-square"></i></button>
+                        <button class="table-action-btn delete-btn" data-action="delete" id="btn-del-${inboundId}-${safeEmailId}" title="${tHtml("inbound_btn_delete", "Удалить")}"><i class="fa-regular fa-trash-can"></i></button>
+                    </div>
+                </td>
+            `;
         }
-        
-        let statusCol = `
-            <div style="display: flex; flex-direction: column; gap: 4px;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <label class="switch-toggle mini-switch" style="transform: scale(0.8); transform-origin: left center; width: 46px; height: 24px; margin-bottom: 0;">
-                        <input type="checkbox" id="toggle-client-${inboundId}-${c.email.replace(/@/g, '_')}" ${c.enable ? 'checked' : ''}>
-                        <span class="switch-slider"></span>
-                    </label>
-                    ${statusHtml}
-                </div>
-        `;
-        const blockReason = stats.blockReason || c.blockReason;
-        if (!c.enable && blockReason) {
-            statusCol += `<span style="font-size: 11px; color: var(--accent-rose); opacity: 0.9; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${blockReason}">${blockReason}</span>`;
+
+        // Register row event listeners cleanly for both custom <template> skins and default rows
+        const chartBtn = tr.querySelector('[data-action="chart"], .chart-btn');
+        if (chartBtn) chartBtn.addEventListener("click", () => showClientTrafficChart(c.email));
+        const resetBtn = tr.querySelector('[data-action="reset"], .reset-btn');
+        if (resetBtn) resetBtn.addEventListener("click", () => resetClientTraffic(inboundId, c.email));
+        const linksBtn = tr.querySelector('[data-action="links"], .links-btn');
+        if (linksBtn) linksBtn.addEventListener("click", () => openLinksModal(inboundId, c.email));
+        const editBtn = tr.querySelector('[data-action="edit"], .edit-btn');
+        if (editBtn) editBtn.addEventListener("click", () => openEditClientModal(inboundId, c));
+        const delBtn = tr.querySelector('[data-action="delete"], .delete-btn');
+        if (delBtn) delBtn.addEventListener("click", () => deleteClient(inboundId, c.id || c.password || c.client_uuid_or_pwd, loadInboundsCallbackGlobal));
+        const toggleInput = tr.querySelector(`[data-action="toggle"], #toggle-client-${inboundId}-${safeEmailId}`);
+        if (toggleInput) {
+            toggleInput.addEventListener("change", (e) => {
+                toggleClientActiveStatus(inboundId, c, e.target.checked);
+            });
         }
-        statusCol += `</div>`;
-            
-        const trafficLimit = c.totalGB > 0 ? `${c.totalGB} GB` : t("client_status_unlimited", "Безлимит");
-        const ipLimit = c.limitIp > 0 ? `IP: ${c.limitIp}` : "IP: ♾️";
-        const limitText = `
-            <div style="display: flex; flex-direction: column; font-size: 13px; gap: 2px;">
-                <span>📊 ${trafficLimit}</span>
-                <span style="color: var(--text-secondary);">🖥️ ${ipLimit}</span>
-            </div>
-        `;
-        
-        const expiryDate = c.expiryTime > 0 
-            ? new Date(c.expiryTime * 1000).toLocaleDateString() 
-            : t("client_status_never_expires", "Бессрочно");
-            
-        const tr = document.createElement("tr");
-        tr.innerHTML = `
-            <td class="client-email-cell" title="${c.email}"><strong>${c.email}</strong></td>
-            <td>${statusCol}</td>
-            <td>⬆️ ${formatBytes(stats.up)} | ⬇️ ${formatBytes(stats.down)}</td>
-            <td>${limitText}</td>
-            <td>${expiryDate}</td>
-            <td>
-                <div class="actions-group">
-                    <button class="table-action-btn chart-btn" id="btn-chart-${inboundId}-${c.email.replace(/@/g, '_')}" title="${t("clients_traffic_chart_btn", "График")}"><i class="fa-solid fa-chart-line"></i></button>
-                    <button class="table-action-btn reset-btn" id="btn-reset-${inboundId}-${c.email.replace(/@/g, '_')}" title="${t("clients_reset_traffic_btn", "Сбросить трафик")}"><i class="fa-solid fa-rotate-right"></i></button>
-                    <button class="table-action-btn links-btn" id="btn-links-${inboundId}-${c.email.replace(/@/g, '_')}" title="${t("links_modal_title", "Ссылки подключения")}"><i class="fa-solid fa-qrcode"></i></button>
-                    <button class="table-action-btn edit-btn" id="btn-edit-${inboundId}-${c.email.replace(/@/g, '_')}" title="${t("inbound_btn_edit", "Редактировать")}"><i class="fa-regular fa-pen-to-square"></i></button>
-                    <button class="table-action-btn delete-btn" id="btn-del-${inboundId}-${c.email.replace(/@/g, '_')}" title="${t("inbound_btn_delete", "Удалить")}"><i class="fa-regular fa-trash-can"></i></button>
-                </div>
-            </td>
-        `;
-        tableBody.appendChild(tr);
-        
-        // Register event listeners
-        document.getElementById(`btn-chart-${inboundId}-${c.email.replace(/@/g, '_')}`).addEventListener("click", () => showClientTrafficChart(c.email));
-        document.getElementById(`btn-reset-${inboundId}-${c.email.replace(/@/g, '_')}`).addEventListener("click", () => resetClientTraffic(inboundId, c.email));
-        document.getElementById(`btn-links-${inboundId}-${c.email.replace(/@/g, '_')}`).addEventListener("click", () => openLinksModal(inboundId, c.email));
-        document.getElementById(`btn-edit-${inboundId}-${c.email.replace(/@/g, '_')}`).addEventListener("click", () => openEditClientModal(inboundId, c));
-        document.getElementById(`btn-del-${inboundId}-${c.email.replace(/@/g, '_')}`).addEventListener("click", () => deleteClient(inboundId, c.id || c.password || c.client_uuid_or_pwd, loadInboundsCallbackGlobal));
-        
-        document.getElementById(`toggle-client-${inboundId}-${c.email.replace(/@/g, '_')}`).addEventListener("change", (e) => {
-            toggleClientActiveStatus(inboundId, c, e.target.checked);
-        });
-    });
+        return tr;
+    }, { templateKey: "clientsModal.rowTemplate" });
 }
 
 export async function openClientsModal(inboundId) {
@@ -186,8 +207,7 @@ export async function openClientsModal(inboundId) {
     currentModalInboundId = inboundId;
     setEditModeEmail(null); // Reset edit mode on modal open
     
-    const chartContainer = document.getElementById("client-traffic-chart-container");
-    if (chartContainer) chartContainer.style.display = "none";
+    ui.hide("clientsModal.trafficChartContainer");
     
     const inboundsRes = await apiFetch("/panel/api/inbounds/list");
     if (!inboundsRes || !inboundsRes.success) return;
@@ -196,35 +216,31 @@ export async function openClientsModal(inboundId) {
     if (!ib) return;
     
     setActiveInboundProtocol(ib.protocol);
-    document.getElementById("clients-modal-ib-remark").innerText = ib.remark;
+    ui.setText("clientsModal.inboundRemark", ib.remark);
     
     // Query online clients
     const onlinesRes = await apiFetch("/panel/api/clients/onlines", { method: "POST" });
     const onlines = (onlinesRes ? onlinesRes.obj : []) || [];
-    const onlinesLower = onlines.map(o => String(o).toLowerCase());
     
     // Parse settings and clients stats
     const settings = JSON.parse(ib.settings);
     const clients = settings.clients || [];
-    
+
     currentModalClientsData = clients.map(c => {
         const stats = ib.clientStats.find(s => s.email === c.email) || { up: 0, down: 0, total: 0, enable: true, limitIp: 0, blockReason: "" };
-        const isOnline = onlines.includes(c.email) ||
-                         (c.id && onlines.includes(c.id)) ||
-                         onlinesLower.includes(String(c.email).toLowerCase()) ||
-                         (c.id && onlinesLower.includes(String(c.id).toLowerCase()));
+        const isOnline = isClientOnline(c, onlines);
         c.allowedIps = c.allowedIps || c.allowed_ips || stats.allowedIps || stats.allowed_ips || "";
         return { c, stats, isOnline };
     });
     
     renderClientsModalTable();
 
-    const resetAllBtn = document.getElementById("reset-all-clients-btn");
+    const resetAllBtn = ui.el("clientsModal.resetAllBtn");
     if (resetAllBtn) {
         resetAllBtn.onclick = () => resetAllClientsTrafficForInbound(inboundId);
     }
     
-    document.getElementById("clients-modal").classList.add("active");
+    ui.openModal("clientsModal.root");
 }
 
 export async function resetClientTraffic(inboundId, email) {
@@ -314,14 +330,14 @@ export async function toggleClientActiveStatus(inboundId, clientData, enabled) {
     
     if (res && res.success) {
         showToast(enabled ? t("client_unblocked_toast", "Клиент успешно разблокирован!") : t("client_blocked_toast", "Клиент успешно заблокирован!"));
-        const clientsModal = document.getElementById("clients-modal");
+        const clientsModal = ui.el("clientsModal.root");
         if (clientsModal && clientsModal.classList.contains("active")) {
             openClientsModal(inboundId);
         }
         if (loadInboundsCallbackGlobal) loadInboundsCallbackGlobal();
     } else {
         showToast(res ? res.msg : t("client_status_error_toast", "Не удалось изменить статус клиента"), "error");
-        const clientsModal = document.getElementById("clients-modal");
+        const clientsModal = ui.el("clientsModal.root");
         if (clientsModal && clientsModal.classList.contains("active")) {
             openClientsModal(inboundId); // Reload to reset switch
         }
@@ -335,7 +351,7 @@ export async function deleteClient(inboundId, clientId, loadInboundsCallback) {
     const res = await apiFetch(`/panel/api/inbounds/${inboundId}/delClient/${clientId}`, { method: "POST" });
     if (res && res.success) {
         showToast(t("client_deleted_toast", "Клиент успешно удален"));
-        const clientsModal = document.getElementById("clients-modal");
+        const clientsModal = ui.el("clientsModal.root");
         if (clientsModal && clientsModal.classList.contains("active")) {
             openClientsModal(inboundId);
         }
@@ -351,24 +367,20 @@ export async function openLinksModal(inboundId, email) {
     }
     
     const link = res.obj[0];
-    document.getElementById("import-link-input").value = link;
+    ui.setValue("linksModal.importLinkInput", link);
 
-    const mihomoContainer = document.getElementById("mihomo-container");
-    const mihomoInput = document.getElementById("mihomo-link-input");
-    if (mihomoContainer && mihomoInput) {
+    if (ui.el("linksModal.mihomoContainer") && ui.el("linksModal.mihomoLinkInput")) {
         if (res.mihomo) {
-            mihomoInput.value = res.mihomo;
-            mihomoContainer.style.display = "block";
+            ui.setValue("linksModal.mihomoLinkInput", res.mihomo);
+            ui.show("linksModal.mihomoContainer", { display: "block" });
         } else {
-            mihomoInput.value = "";
-            mihomoContainer.style.display = "none";
+            ui.setValue("linksModal.mihomoLinkInput", "");
+            ui.hide("linksModal.mihomoContainer");
         }
     }
-    
-
 
     // Render QR-code
-    const qrContainer = document.getElementById("qrcode-container");
+    const qrContainer = ui.el("linksModal.qrcodeContainer");
     if (qrContainer && window.QRCode) {
         qrContainer.innerHTML = "";
         
@@ -382,7 +394,7 @@ export async function openLinksModal(inboundId, email) {
         });
     }
     
-    document.getElementById("links-modal").classList.add("active");
+    ui.openModal("linksModal.root");
 }
 
 

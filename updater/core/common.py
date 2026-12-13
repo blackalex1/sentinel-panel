@@ -33,6 +33,7 @@ from ..ui import (
     log_warn,
     pad_center,
     run_command,
+    ut,
 )
 
 
@@ -123,7 +124,7 @@ class ProgressBar:
         else:
             line = (
                 f"\r  {CYAN}{spinner}{RESET} "
-                f"Загрузка: {BOLD}{cur_mb:4.1f} MB{RESET} • "
+                f"{ut('downloading_prefix')} {BOLD}{cur_mb:4.1f} MB{RESET} • "
                 f"{YELLOW}{speed_str:>9}{RESET}"
             )
 
@@ -141,4 +142,4 @@ class ProgressBar:
             avg_speed = self._downloaded_bytes / elapsed
             speed_str = f"{avg_speed / (1024 * 1024):.1f} MB/s" if avg_speed >= 1024 * 1024 else f"{avg_speed / 1024:.1f} KB/s"
             size_mb = self._downloaded_bytes / (1024 * 1024)
-            log_success(f"Загружено: {BOLD}{self.filename}{RESET} ({size_mb:.2f} MB) [{YELLOW}{speed_str}{RESET}]")
+            log_success(f"{ut('downloaded_label')} {BOLD}{self.filename}{RESET} ({size_mb:.2f} MB) [{YELLOW}{speed_str}{RESET}]")

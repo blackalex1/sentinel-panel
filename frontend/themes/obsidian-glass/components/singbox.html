@@ -1,0 +1,112 @@
+<!-- Obsidian Glass Theme: Sing-box Core Screen -->
+<section id="tab-singbox" class="tab-content" data-ui="singbox.root" data-ui-kind="tab">
+    <div class="engine-header">
+        <div class="engine-meta">
+            <span class="core-tile core-tile--lg core-tile--singbox">
+                <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 C12.6 2.5 13.2 2.8 13.8 3.1 L20.5 6.5 C21.4 7.0 21.6 7.8 21.2 8.5 L12 13.2 L2.8 8.5 C2.4 7.8 2.6 7.0 3.5 6.5 L10.2 3.1 C10.8 2.8 11.4 2.5 12 2.5 Z" fill="#f59e0b"></path><path d="M2.8 8.5 L12 13.2 V20.5 C12 21.3 11.3 21.9 10.5 21.5 L3.8 18.2 C2.9 17.7 2.4 16.8 2.4 15.8 V9.5 C2.4 8.9 2.5 8.6 2.8 8.5 Z" fill="#d97706"></path><path d="M12 13.2 L21.2 8.5 C21.5 8.6 21.6 8.9 21.6 9.5 V15.8 C21.6 16.8 21.1 17.7 20.2 18.2 L13.5 21.5 C12.7 21.9 12 21.3 12 20.5 V13.2 Z" fill="#b45309"></path><path d="M6.5 4.7 L9.8 3.0 C10.2 3.2 10.6 3.4 11.0 3.6 L18.5 10.2 L15.2 11.8 L6.5 4.7 Z" fill="#fef3c7"></path><path d="M18.5 10.2 L18.5 14.5 C18.5 15.2 17.8 15.6 17.2 15.3 L15.2 14.2 V11.8 L18.5 10.2 Z" fill="#fde68a"></path></svg>
+            </span>
+            <div>
+                <div class="panel-title">Sing-box Core</div>
+                <div class="toolbar-group" style="gap: 8px; margin-top: 2px;">
+                    <span class="text-muted"><span data-i18n="core_version">Текущая</span>: <strong id="singbox-curr-version" class="mono text-primary" data-ui="singbox.currVersion" data-ui-kind="text">--</strong></span>
+                    <span class="text-subtle">→</span>
+                    <span class="text-muted"><span data-i18n="core_latest">Актуальная</span>: <strong id="singbox-latest-version" class="mono text-success" data-ui="singbox.latestVersion" data-ui-kind="text">--</strong></span>
+                    <span id="singbox-prerelease-badge" class="badge warning-badge" data-ui="singbox.prereleaseBadge" data-ui-kind="state" style="display: none;">Pre-release</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="toolbar-group">
+            <span class="switch-chip">
+                <label class="switch-toggle">
+                    <input id="singbox-prerelease-toggle" type="checkbox" data-ui="singbox.prereleaseToggle" data-ui-kind="field" data-ui-control="switch" />
+                    <span class="switch-slider"></span>
+                </label>
+                <label for="singbox-prerelease-toggle" style="cursor: pointer;" data-i18n="pre_release">Pre-release</label>
+            </span>
+
+            <div class="custom-select-wrapper compact-select" style="min-width: 145px;">
+                <select id="singbox-version-select" class="glass-select compact-select" data-ui="singbox.versionSelect" data-ui-kind="field" data-ui-control="select"></select>
+            </div>
+
+            <button type="button" id="singbox-update-btn" class="btn primary-btn" data-ui="singbox.updateBtn" data-ui-kind="action" data-ui-variant="primary" data-ui-size="md">
+                <i class="fa-solid fa-cloud-arrow-down"></i>
+                <span data-i18n="update">Обновить</span>
+            </button>
+
+            <button type="button" id="singbox-restart-btn" class="btn secondary-btn" data-ui="singbox.restartBtn" data-ui-kind="action" data-ui-variant="secondary" data-ui-size="md">
+                <i class="fa-solid fa-rotate-right"></i>
+                <span data-i18n="restart">Перезапуск</span>
+            </button>
+
+            <button type="button" id="singbox-stop-btn" class="btn danger-btn" data-ui="singbox.stopBtn" data-ui-kind="action" data-ui-variant="danger" data-ui-size="md">
+                <i class="fa-solid fa-stop"></i>
+                <span data-i18n="stop">Остановить</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="core-workspace">
+        <!-- Left Column: Config Editor -->
+        <section class="panel">
+            <div class="panel-header">
+                <div class="panel-title">
+                    <i class="fa-solid fa-file-code text-indigo"></i>
+                    <span data-i18n="core_config">Конфигурация Sing-box</span>
+                    <span id="singbox-config-mode-badge" class="badge" data-ui="singbox.configModeBadge" data-ui-kind="state">--</span>
+                </div>
+
+                <div class="toolbar-group">
+                    <div class="segmented-control">
+                        <button type="button" id="singbox-config-tab-parsed" class="btn active" data-ui="singbox.configTabParsedBtn" data-ui-kind="action" data-ui-variant="tab" data-active="true" data-ui-size="sm">
+                            <span data-i18n="visual_editor">Визуально</span>
+                        </button>
+                        <button type="button" id="singbox-config-tab-raw" class="btn" data-ui="singbox.configTabRawBtn" data-ui-kind="action" data-ui-variant="tab" data-ui-size="sm">
+                            <span data-i18n="raw_json">JSON</span>
+                        </button>
+                    </div>
+
+                    <button type="button" id="singbox-config-save-btn" class="btn success-btn" data-ui="singbox.configSaveBtn" data-ui-kind="action" data-ui-variant="success" data-ui-size="sm">
+                        <i class="fa-solid fa-check"></i>
+                        <span data-i18n="save_and_apply">Сохранить</span>
+                    </button>
+
+                    <button type="button" id="singbox-config-reset-btn" class="btn danger-btn" data-ui="singbox.configResetBtn" data-ui-kind="action" data-ui-variant="danger" data-ui-size="sm">
+                        <i class="fa-solid fa-rotate-left"></i>
+                        <span data-i18n="reset_config">Сброс</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="singbox-config-parsed-container" data-ui="singbox.configParsedContainer" data-ui-kind="container"></div>
+
+            <div id="singbox-config-raw-container" data-ui="singbox.configRawContainer" data-ui-kind="container" style="display: none;">
+                <div style="display: flex; justify-content: flex-end; margin-bottom: 8px;">
+                    <button type="button" id="singbox-config-copy-btn" class="icon-btn copy-btn" data-target="singbox-config-raw-pre" data-ui="singbox.configCopyBtn" data-ui-kind="action" data-ui-variant="icon" data-i18n-title="copy" title="Копировать JSON" data-ui-size="sm">
+                        <i class="fa-regular fa-copy"></i>
+                    </button>
+                </div>
+                <textarea id="singbox-config-raw-pre" class="glass-input mono" rows="20" spellcheck="false" data-ui="singbox.configRawTextarea" data-ui-kind="field" data-ui-control="code" style="min-height: 360px; resize: vertical;"></textarea>
+            </div>
+        </section>
+
+        <!-- Right Column: Live Logs Terminal -->
+        <section class="terminal-card">
+            <div class="terminal-header">
+                <div class="panel-title">
+                    <i class="fa-solid fa-terminal text-success"></i>
+                    <span data-i18n="core_logs">Логи Sing-box</span>
+                </div>
+                <div class="toolbar-group">
+                    <button type="button" id="singbox-copy-logs-btn" class="icon-btn" data-ui="singbox.copyLogsBtn" data-ui-kind="action" data-ui-variant="icon" data-i18n-title="copy" title="Копировать логи" data-ui-size="sm">
+                        <i class="fa-regular fa-copy"></i>
+                    </button>
+                    <button type="button" id="singbox-clear-logs-btn" class="icon-btn" data-ui="singbox.clearLogsBtn" data-ui-kind="action" data-ui-variant="icon" data-i18n-title="clear" title="Очистить логи" data-ui-size="sm">
+                        <i class="fa-regular fa-trash-can"></i>
+                    </button>
+                </div>
+            </div>
+            <pre id="singbox-logs-terminal" class="terminal-body" data-ui="singbox.logsTerminal" data-ui-kind="terminal"></pre>
+        </section>
+    </div>
+</section>

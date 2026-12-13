@@ -1,40 +1,37 @@
 import { showToast } from "../../../ui.js";
 import { t } from "../../../i18n.js";
+import { ui } from "../../../../facade/index.js";
 
 export function initEditorModal() {
     window.openJsonEditModal = function(title, currentObj, onSave) {
-        const modal = document.getElementById("json-edit-modal");
+        const modal = ui.el("jsonModal.root");
         if (!modal) return;
-        
-        const titleEl = document.getElementById("json-modal-title");
-        const textareaEl = document.getElementById("json-modal-textarea");
-        const labelEl = document.getElementById("json-modal-label");
-        
-        if (titleEl) titleEl.innerText = title;
-        if (labelEl) labelEl.innerText = t("config_json_modal_label", "Введите корректный JSON-код:");
-        if (textareaEl) textareaEl.value = JSON.stringify(currentObj, null, 2);
-        
-        modal.classList.add("active");
-        
-        const saveBtn = document.getElementById("json-modal-save-btn");
+
+        ui.setText("jsonModal.title", title);
+        ui.setText("jsonModal.label", t("config_json_modal_label", "Введите корректный JSON-код:"));
+        ui.setValue("jsonModal.textarea", JSON.stringify(currentObj, null, 2));
+
+        ui.openModal("jsonModal.root");
+
+        const saveBtn = ui.el("jsonModal.saveBtn");
         const newSaveBtn = saveBtn.cloneNode(true);
         saveBtn.parentNode.replaceChild(newSaveBtn, saveBtn);
-        
-        const cancelBtn = document.getElementById("json-modal-cancel-btn");
+
+        const cancelBtn = ui.el("jsonModal.cancelBtn");
         const newCancelBtn = cancelBtn.cloneNode(true);
         cancelBtn.parentNode.replaceChild(newCancelBtn, cancelBtn);
-        
-        const closeBtn = document.getElementById("json-modal-close-btn");
+
+        const closeBtn = ui.el("jsonModal.closeBtn");
         const newCloseBtn = closeBtn.cloneNode(true);
         closeBtn.parentNode.replaceChild(newCloseBtn, closeBtn);
-        
-        const closeModal = () => modal.classList.remove("active");
-        
+
+        const closeModal = () => ui.closeModal("jsonModal.root");
+
         newCancelBtn.addEventListener("click", closeModal);
         newCloseBtn.addEventListener("click", closeModal);
-        
+
         newSaveBtn.addEventListener("click", async () => {
-            const textVal = textareaEl.value;
+            const textVal = ui.getValue("jsonModal.textarea") ?? "";
             let parsed = null;
             try {
                 parsed = JSON.parse(textVal);
@@ -42,7 +39,7 @@ export function initEditorModal() {
                 showToast(t("config_invalid_json", "Некорректный формат JSON"), "error");
                 return;
             }
-            
+
             newSaveBtn.disabled = true;
             try {
                 await onSave(parsed);

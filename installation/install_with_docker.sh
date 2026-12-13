@@ -191,7 +191,11 @@ fi
 # 4. Fetch latest Sentinel-Core engine (Go binary + C-FFI shared library)
 echo "[+] Fetching latest Sentinel-Core engine..."
 if [ -f "$SCRIPT_DIR/installation/fetch_core.sh" ]; then
-    bash "$SCRIPT_DIR/installation/fetch_core.sh" "$SCRIPT_DIR/bin" --auto
+    FETCH_CORE_ARGS=("$SCRIPT_DIR/bin" --auto)
+    if [ -f "$SCRIPT_DIR/VERSION" ] && grep -qiE '(beta|alpha|rc|dev|pre)' "$SCRIPT_DIR/VERSION" 2>/dev/null; then
+        FETCH_CORE_ARGS+=(--beta)
+    fi
+    bash "$SCRIPT_DIR/installation/fetch_core.sh" "${FETCH_CORE_ARGS[@]}"
 else
     echo "[!] Warning: installation/fetch_core.sh not found."
 fi
@@ -216,7 +220,7 @@ for comp in "sentinel-core" "sing-box" "xray"; do
         echo "  [!] Notice: $comp not found in $SCRIPT_DIR/bin"
     fi
 done
-if [ -f "$SCRIPT_DIR/bin/libsentinel-core.so" ] || [ -f "$SCRIPT_DIR/bin/sentinel-core.dll" ] || [ -f "$SCRIPT_DIR/bin/sentinel-core.so" ]; then
+if [ -f "$SCRIPT_DIR/bin/libsentinel-core.so" ] || [ -f "$SCRIPT_DIR/bin/libsentinel-core.dll" ] || [ -f "$SCRIPT_DIR/bin/libsentinel-core-windows-amd64.dll" ] || [ -f "$SCRIPT_DIR/bin/sentinel-core.dll" ] || [ -f "$SCRIPT_DIR/bin/sentinel-core.so" ]; then
     echo "  [✓] libsentinel-core shared library found"
 else
     echo "  [!] Notice: libsentinel-core shared library not found in $SCRIPT_DIR/bin"

@@ -1,33 +1,119 @@
 import { apiFetch } from "../../api.js";
 import { showToast } from "../../ui.js";
 import { t } from "../../i18n.js";
-import { compileXraySettings, populateXraySettings } from "./xray.js";
-import { compileSingboxSettings, populateSingboxSettings } from "./singbox.js";
-import { compileHysteriaSettings, populateHysteriaSettings } from "./hysteria.js";
-import { updateFormToggles, updateTabVisibility, handleProtocolChange } from "./toggles.js";
+import { switchActiveSchemaTab, getByPath, setByPath } from "./schema-renderer.js";
+import {
+    getPendingCertDrafts,
+    clearPendingCertDrafts,
+    discardCertDraftPaths,
+    discardPendingInboundCertDrafts,
+} from "./cert_drafts.js";
+import {
+    updateFormToggles,
+    handleProtocolChange,
+    populateInboundProtocolOptions,
+    renderInboundSchemaForm,
+} from "./toggles.js";
 import { validateInboundForm } from "./validation.js";
-
+import { ui } from "../../../facade/index.js";
 import {
     editInboundId,
     originalClients,
+    inboundFormValues,
     setEditInboundId,
     setOriginalClients,
+    setInboundFormValues,
     generateRandomPassword,
-    registerTabSwitchHandler
+    registerTabSwitchHandler,
 } from "./state.js";
 
 export { editInboundId, originalClients, setEditInboundId, setOriginalClients, generateRandomPassword };
 
+const COMMA_ARRAY_PATHS = [
+    "streamSettings.realitySettings.serverNames",
+    "streamSettings.realitySettings.shortIds",
+    "streamSettings.tlsSettings.alpn",
+    "streamSettings.tlsSettings.curves",
+    "streamSettings.tlsSettings.clientCertificatePath",
+    "streamSettings.tlsSettings.clientCertificate",
+    "streamSettings.tlsSettings.certificate",
+    "streamSettings.tlsSettings.key",
+    "streamSettings.tlsSettings.acme.domains",
+    "streamSettings.tlsSettings.certificatePublicKeySha256",
+    "streamSettings.hysteria.acmeDomains",
+    "streamSettings.httpSettings.host",
+    "streamSettings.tcpSettings.header.request.path",
+    "streamSettings.tcpSettings.header.request.headers.Host",
+    "settings.DNS",
+    "settings.address",
+    "settings.padding_scheme",
+    "settings.route_address",
+    "settings.route_exclude_address",
+];
+
+function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj || {}));
+}
+
+function normalizeArrayPaths(payload) {
+    const proto = String(payload.protocol || "").toLowerCase();
+    for (const p of COMMA_ARRAY_PATHS) {
+        const cur = getByPath(payload, p);
+        if (typeof cur === "string") {
+            const list = cur.split(",").map((s) => s.trim()).filter(Boolean);
+            setByPath(payload, p, list);
+        }
+    }
+    if (proto === "masque") {
+        const addr = getByPath(payload, "settings.address");
+        if (typeof addr === "string") {
+            setByPath(payload, "settings.address", addr.split(",").map((s) => s.trim()).filter(Boolean));
+        }
+    }
+    if (proto === "vless") {
+        const dec = String(getByPath(payload, "settings.decryption") || "none").trim();
+        if (dec && dec.toLowerCase() !== "none") {
+            if (payload.settings) delete payload.settings.fallbacks;
+        }
+    }
+    const rawXver = getByPath(payload, "streamSettings.realitySettings.xver");
+    if (rawXver !== undefined && rawXver !== null && typeof rawXver !== "number") {
+        const parsedXver = parseInt(String(rawXver).trim(), 10);
+        setByPath(payload, "streamSettings.realitySettings.xver", Number.isFinite(parsedXver) ? parsedXver : 0);
+    }
+    if (proto === "hysteria2" && payload.core !== "singbox" && payload.core !== "sing-box") {
+        const hyst = getByPath(payload, "streamSettings.hysteria");
+        if (hyst && typeof hyst === "object") {
+            delete hyst.mode;
+            const obfsType = String(hyst.obfsType || "").trim().toLowerCase();
+            if (obfsType === "none") {
+                hyst.obfsPassword = "";
+            } else if (!obfsType && hyst.obfsPassword) {
+                hyst.obfsType = "salamander";
+            }
+            const mv = String(hyst.masqValue || "").trim();
+            if ((hyst.masqType || "proxy") === "proxy" && mv && !mv.startsWith("http://") && !mv.startsWith("https://")) {
+                hyst.masqValue = `https://${mv}`;
+            }
+        }
+    }
+}
+
 export function switchInboundModalTab(tabName) {
-    const tabButtons = document.querySelectorAll(".modal-tab-btn");
-    const tabPanels = document.querySelectorAll(".tab-panel");
-    
-    let activeTabButton = document.querySelector(".modal-tab-btn.active");
-    let currentTab = activeTabButton ? activeTabButton.getAttribute("data-tab") : "basic";
-    
+    const tabsContainer = ui.el("inboundModal.tabsContainer");
+    const requestedBtn = (tabsContainer && typeof tabsContainer.querySelector === "function")
+        ? tabsContainer.querySelector(`[data-tab="${tabName}"]`)
+        : null;
+    if (tabsContainer && !requestedBtn) {
+        tabName = "basic";
+    }
+    const activeTabBtn = (tabsContainer && typeof tabsContainer.querySelector === "function")
+        ? tabsContainer.querySelector(".modal-tab-btn.active")
+        : null;
+    const currentTab = activeTabBtn ? activeTabBtn.getAttribute("data-tab") : "basic";
+
     if (currentTab === "advanced" && tabName !== "advanced") {
-        const jsonEditor = document.getElementById("ib-json-editor");
-        const rawVal = (jsonEditor.value || "").trim();
+        const rawVal = String(ui.getValue("inboundModal.jsonEditor") || "").trim();
         if (rawVal) {
             try {
                 const parsed = JSON.parse(rawVal);
@@ -38,350 +124,252 @@ export function switchInboundModalTab(tabName) {
             }
         }
     }
-    
+
     if (tabName === "advanced" && currentTab !== "advanced") {
         const payload = serializeFormToJson();
-        document.getElementById("ib-json-editor").value = JSON.stringify(payload, null, 2);
+        ui.setValue("inboundModal.jsonEditor", JSON.stringify(payload, null, 2));
     }
-    
-    tabButtons.forEach(btn => {
-        if (btn.getAttribute("data-tab") === tabName) {
-            btn.classList.add("active");
-        } else {
-            btn.classList.remove("active");
-        }
-    });
-    
-    tabPanels.forEach(panel => {
-        if (panel.id === `tab-panel-${tabName}`) {
-            panel.style.display = "block";
-            panel.classList.add("active-panel");
-        } else {
-            panel.style.display = "none";
-            panel.classList.remove("active-panel");
-        }
-    });
+
+    switchActiveSchemaTab(tabsContainer, tabName);
 
     try {
         updateFormToggles();
     } catch (e) {
         console.warn("updateFormToggles on tab switch error:", e);
     }
-    
+
     return true;
 }
 
 registerTabSwitchHandler(switchInboundModalTab);
 
-function applySniffingToForm(sniffing) {
-    const src = (sniffing && typeof sniffing === "object") ? sniffing : {};
-    // Match compiler default (xray & sing-box): empty {} means sniffing is enabled unless explicitly false.
-    const hasExplicitEnabled = typeof src.enabled === "boolean";
-    const sniffingChecked = hasExplicitEnabled ? src.enabled : true;
-
-    const sniffingInput = document.getElementById("ib-sniffing");
-    if (sniffingInput) sniffingInput.checked = sniffingChecked;
-
-    const httpEl = document.getElementById("ib-sniffing-http");
-    const tlsEl = document.getElementById("ib-sniffing-tls");
-    const quicEl = document.getElementById("ib-sniffing-quic");
-    const fakednsEl = document.getElementById("ib-sniffing-fakedns");
-    const routeOnlyEl = document.getElementById("ib-sniffing-routeonly");
-
-    if (httpEl) httpEl.checked = false;
-    if (tlsEl) tlsEl.checked = false;
-    if (quicEl) quicEl.checked = false;
-    if (fakednsEl) fakednsEl.checked = false;
-    if (routeOnlyEl) routeOnlyEl.checked = false;
-
-    if (sniffingChecked) {
-        const dests = (Array.isArray(src.destOverride) && (src.destOverride.length > 0 || hasExplicitEnabled))
-            ? src.destOverride
-            : ["http", "tls", "quic"];
-        if (httpEl) httpEl.checked = dests.includes("http");
-        if (tlsEl) tlsEl.checked = dests.includes("tls");
-        if (quicEl) quicEl.checked = dests.includes("quic");
-        if (fakednsEl) fakednsEl.checked = dests.includes("fakedns");
-        if (routeOnlyEl) routeOnlyEl.checked = src.routeOnly || false;
-    }
-}
-
 export function serializeFormToJson() {
-    const remark = document.getElementById("ib-remark").value;
-    const port = parseInt(document.getElementById("ib-port").value) || 0;
-    const protocol = document.getElementById("ib-protocol").value;
-    const coreElem = document.getElementById("ib-core");
-    const core = coreElem ? coreElem.value : "xray";
-    
-    const totalGB = parseFloat(document.getElementById("ib-total").value) || 0;
-    const total = totalGB * 1024 * 1024 * 1024;
-    
-    const expiryTimeInput = document.getElementById("ib-expiry-time").value;
-    let expiryTime = 0;
-    if (expiryTimeInput) {
-        expiryTime = new Date(expiryTimeInput).getTime();
-    }
-    
-    let settings = { clients: originalClients };
-    let streamSettings = {};
-    let sniffing = { enabled: false, destOverride: [] };
-    
-    const sniffingInput = document.getElementById("ib-sniffing");
-    const isSniffingEnabled = sniffingInput ? sniffingInput.checked : false;
-    if (isSniffingEnabled) {
-        const dests = [];
-        if (document.getElementById("ib-sniffing-http")?.checked) dests.push("http");
-        if (document.getElementById("ib-sniffing-tls")?.checked) dests.push("tls");
-        if (document.getElementById("ib-sniffing-quic")?.checked) dests.push("quic");
-        if (document.getElementById("ib-sniffing-fakedns")?.checked) dests.push("fakedns");
-        
-        sniffing = {
-            enabled: true,
-            destOverride: dests,
-            routeOnly: document.getElementById("ib-sniffing-routeonly")?.checked || false
-        };
-    }
-    
-    if (protocol === "vless" || protocol === "vmess" || protocol === "trojan") {
-        const network = document.getElementById("ib-network").value;
-        const security = document.getElementById("ib-security").value;
-        
-        streamSettings = {
-            network: network,
-            security: security
-        };
-        
-        if (core === "singbox") {
-            compileSingboxSettings(protocol, security, network, streamSettings, settings);
-        } else {
-            compileXraySettings(protocol, security, network, streamSettings, settings);
+    const base = deepClone(inboundFormValues);
+    const remark = String(ui.getValue("inboundModal.remark") || "");
+    const rawPort = parseInt(ui.getValue("inboundModal.port"), 10);
+    const port = Number.isNaN(rawPort) ? 0 : rawPort;
+    const protocol = String(ui.getValue("inboundModal.protocol") || base.protocol || "vless");
+    const singboxOnlyProtos = ["tuic", "shadowtls", "anytls", "mixed", "naive", "direct", "redirect", "tproxy", "hysteria1"];
+    const fallbackCore = protocol.toLowerCase() === "hysteria2"
+        ? "hysteria"
+        : (singboxOnlyProtos.includes(protocol.toLowerCase()) ? "singbox" : "xray");
+    const core = String(ui.getValue("inboundModal.core") || base.core || fallbackCore);
+    const totalGB = parseFloat(ui.getValue("inboundModal.totalLimit")) || 0;
+    const total = Math.round(totalGB * 1024 * 1024 * 1024);
+
+    const expiryTimeInput = String(ui.getValue("inboundModal.expiryTime") || "");
+    const expiryTime = expiryTimeInput ? new Date(expiryTimeInput).getTime() : 0;
+
+    const settings = (base.settings && typeof base.settings === "object") ? base.settings : {};
+    if (!["wireguard", "wg", "tun", "dokodemo-door", "tunnel", "direct", "redirect", "tproxy"].includes(protocol.toLowerCase())) {
+        if (Array.isArray(originalClients) && originalClients.length > 0) {
+            settings.clients = originalClients;
+        } else if (!Array.isArray(settings.clients)) {
+            settings.clients = [];
         }
-    } else if (protocol === "shadowsocks") {
-        const method = document.getElementById("ib-ss-method").value;
-        settings = {
-            method: method,
-            clients: originalClients,
-            network: "tcp,udp"
-        };
-    } else if (protocol === "hysteria2") {
-        compileHysteriaSettings(streamSettings, settings, originalClients);
     }
-    
-    return {
+
+    const payload = {
         remark,
         port,
         protocol,
         core,
         settings,
-        streamSettings,
-        sniffing,
+        streamSettings: (base.streamSettings && typeof base.streamSettings === "object") ? base.streamSettings : {},
+        sniffing: (base.sniffing && typeof base.sniffing === "object") ? base.sniffing : { enabled: true, destOverride: ["http", "tls", "quic"] },
         total,
-        expiryTime
+        expiryTime,
     };
+
+    normalizeArrayPaths(payload);
+    return payload;
 }
 
-export function populateFormFromJson(payload) {
+export async function populateFormFromJson(payload) {
     if (!payload || typeof payload !== "object") return;
-    
-    if (payload.remark !== undefined) {
-        document.getElementById("ib-remark").value = payload.remark || "";
-    }
-    if (payload.port !== undefined) {
-        document.getElementById("ib-port").value = payload.port || 0;
-    }
-    if (payload.protocol !== undefined) {
-        const protoSelect = document.getElementById("ib-protocol");
-        protoSelect.value = payload.protocol || "vless";
-        handleProtocolChange(payload.protocol);
-    }
-    if (payload.core !== undefined) {
-        const coreElem = document.getElementById("ib-core");
-        if (coreElem) coreElem.value = payload.core || "xray";
-    }
-    
-    // Total & Expiry Time
+
+    const protocol = payload.protocol || "vless";
+    const singboxOnly = ["tuic", "shadowtls", "anytls", "mixed", "naive", "direct", "redirect", "tproxy", "hysteria1"];
+    const coreVal = payload.core || (protocol === "hysteria2" ? "hysteria" : (singboxOnly.includes(String(protocol || "").toLowerCase()) ? "singbox" : "xray"));
+
+    if (payload.remark !== undefined) ui.setValue("inboundModal.remark", payload.remark || "");
+    if (payload.port !== undefined) ui.setValue("inboundModal.port", payload.port ?? 0);
+    if (payload.protocol !== undefined) ui.setValue("inboundModal.protocol", protocol);
+    if (payload.core !== undefined) ui.setValue("inboundModal.core", coreVal);
+
     if (payload.total !== undefined) {
-        document.getElementById("ib-total").value = payload.total ? (payload.total / (1024 * 1024 * 1024)) : 0;
+        ui.setValue("inboundModal.totalLimit", payload.total ? (payload.total / (1024 * 1024 * 1024)) : 0);
     }
     if (payload.expiryTime !== undefined) {
         if (payload.expiryTime > 0) {
             const date = new Date(payload.expiryTime);
-            const pad = (num) => String(num).padStart(2, '0');
+            const pad = (num) => String(num).padStart(2, "0");
             const formatted = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-            document.getElementById("ib-expiry-time").value = formatted;
+            ui.setValue("inboundModal.expiryTime", formatted);
         } else {
-            document.getElementById("ib-expiry-time").value = "";
+            ui.setValue("inboundModal.expiryTime", "");
         }
     }
-    
-    const settings = payload.settings || {};
-    const streamSettings = payload.streamSettings || {};
-    const sniffing = payload.sniffing || {};
-    const protocol = payload.protocol || "vless";
-    
-    const coreVal = payload.core || (protocol === "hysteria2" ? "hysteria" : "xray");
 
-    // Sniffing
-    applySniffingToForm(sniffing);
+    const hydrated = deepClone({
+        remark: payload.remark || "",
+        port: payload.port ?? 0,
+        protocol,
+        core: coreVal,
+        settings: payload.settings || {},
+        streamSettings: payload.streamSettings || {},
+        sniffing: payload.sniffing || { enabled: true, destOverride: ["http", "tls", "quic"] },
+        total: payload.total || 0,
+        expiryTime: payload.expiryTime || 0,
+    });
+    if (hydrated.streamSettings && hydrated.streamSettings.hysteria) {
+        const hy = hydrated.streamSettings.hysteria;
+        if (!hy.obfsType) {
+            hy.obfsType = hy.obfsPassword ? "salamander" : "";
+        }
+        if (hy.mode === "obfs" && !hy.masqType) {
+            hy.masqType = "none";
+        }
+        if (hy.masqType === "status" && !hy.masqStatusCode && hy.masqValue) {
+            const parsedCode = parseInt(hy.masqValue, 10);
+            if (!isNaN(parsedCode) && parsedCode > 0) hy.masqStatusCode = parsedCode;
+            hy.masqType = "string";
+        }
+        delete hy.mode;
+    }
 
-    if (protocol === "vless" || protocol === "vmess" || protocol === "trojan") {
-        if (streamSettings.network !== undefined) {
-            document.getElementById("ib-network").value = streamSettings.network || "tcp";
-        }
-        if (streamSettings.security !== undefined) {
-            document.getElementById("ib-security").value = streamSettings.security || "none";
-        }
-        
-        if (coreVal === "singbox") {
-            populateSingboxSettings(protocol, streamSettings.security || "none", streamSettings.network || "tcp", streamSettings, settings);
-        } else {
-            populateXraySettings(protocol, streamSettings.security || "none", streamSettings.network || "tcp", streamSettings, settings);
-        }
-    } else if (protocol === "shadowsocks") {
-        document.getElementById("ib-ss-method").value = settings.method || "aes-256-gcm";
-    } else if (protocol === "hysteria2") {
-        populateHysteriaSettings(streamSettings);
+    setInboundFormValues(hydrated);
+    if (hydrated.settings && Array.isArray(hydrated.settings.clients)) {
+        setOriginalClients(hydrated.settings.clients);
     }
-    
-    if (settings.clients) {
-        setOriginalClients(settings.clients);
-    }
-    
+
+    await handleProtocolChange(protocol, { preserveValues: true });
+    ui.setValue("inboundModal.core", coreVal);
+    await renderInboundSchemaForm(protocol, { coreOverride: coreVal, activeTabId: "basic" });
     updateFormToggles();
 }
 
 export async function handleInboundFormSubmit(e, loadInboundsCallback) {
     e.preventDefault();
-    
-    const advancedTabActive = document.querySelector(".modal-tab-btn[data-tab='advanced']").classList.contains("active");
-    
+
+    const advBtn = ui.el("inboundModal.tabAdvancedBtn");
+    const advancedTabActive = Boolean(advBtn && advBtn.classList && advBtn.classList.contains("active"));
+
     let payload;
     if (advancedTabActive) {
-        const jsonEditor = document.getElementById("ib-json-editor");
+        const rawJson = String(ui.getValue("inboundModal.jsonEditor") || "");
         try {
-            payload = JSON.parse(jsonEditor.value);
+            payload = JSON.parse(rawJson);
         } catch (err) {
             showToast(t("invalid_json_toast", "Неверный формат JSON!") + " " + err.message, "error");
             return;
         }
     } else {
-        if (!validateInboundForm()) {
+        payload = serializeFormToJson();
+        if (!(await validateInboundForm(payload))) {
             return;
         }
-        payload = serializeFormToJson();
     }
-    
-    // Preserving clients
+
     if (editInboundId !== null) {
-        payload.settings.clients = originalClients;
+        payload.settings = payload.settings || {};
+        if (!["wireguard", "wg", "tun", "dokodemo-door", "tunnel", "direct", "redirect", "tproxy"].includes((payload.protocol || "").toLowerCase())) {
+            payload.settings.clients = originalClients;
+        }
     }
-    
+
     const { remark, port, protocol, core, settings, streamSettings, sniffing, total, expiryTime } = payload;
-    
+
     let res;
     if (editInboundId !== null) {
         res = await apiFetch(`/panel/api/inbounds/update/${editInboundId}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ remark, port, protocol, core, settings, streamSettings, sniffing, enable: 1, total, expiryTime })
+            body: JSON.stringify({ remark, port, protocol, core, settings, streamSettings, sniffing, enable: 1, total, expiryTime }),
         });
     } else {
         res = await apiFetch("/api/inbounds/create", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ remark, port, protocol, core, settings, streamSettings, sniffing, total, expiryTime })
+            body: JSON.stringify({ remark, port, protocol, core, settings, streamSettings, sniffing, total, expiryTime }),
         });
     }
-    
+
     if (res && res.success) {
-        document.getElementById("inbound-modal").classList.remove("active");
+        const savedPaths = new Set();
+        const savedCerts = getByPath(payload, "streamSettings.tlsSettings.certificates");
+        if (Array.isArray(savedCerts)) {
+            savedCerts.forEach((c) => {
+                if (c && typeof c === "object") {
+                    if (c.certificateFile) savedPaths.add(String(c.certificateFile));
+                    if (c.keyFile) savedPaths.add(String(c.keyFile));
+                }
+            });
+        }
+        const unusedDrafts = getPendingCertDrafts().filter((p) => !savedPaths.has(p));
+        clearPendingCertDrafts();
+        if (unusedDrafts.length > 0) {
+            discardCertDraftPaths(unusedDrafts);
+        }
+        ui.closeModal("inboundModal.root");
         if (editInboundId !== null) {
             showToast(t("inbound_updated_toast", "Подключение успешно обновлено!"));
             setEditInboundId(null);
         } else {
             showToast(t("inbound_created_toast", "Подключение успешно создано!"));
         }
+        if (res.custom_xray_warning) {
+            showToast(t("inbound_custom_xray_sync_warn", "Активен кастомный конфиг Xray: системный SOCKS-мост синхронизирован, но ваши ручные правила маршрутизации не перезаписываются."), "info");
+        }
         loadInboundsCallback();
     } else {
-        const errMsg = editInboundId !== null 
-            ? (res && res.msg ? res.msg : t("inbound_update_error_toast", "Ошибка обновления подключения"))
-            : (res && res.msg ? res.msg : t("inbound_create_error_toast", "Ошибка создания подключения"));
+        const errMsg = (res && (res.msg || res.error))
+            ? (res.msg || res.error)
+            : (editInboundId !== null
+                ? t("inbound_update_error_toast", "Ошибка обновления подключения")
+                : t("inbound_create_error_toast", "Ошибка создания подключения"));
         showToast(errMsg, "error");
     }
 }
 
 export async function openEditInboundModal(id) {
+    await discardPendingInboundCertDrafts();
     const listRes = await apiFetch("/panel/api/inbounds/list");
     if (!listRes || !listRes.success) return;
-    const target = listRes.obj.find(x => x.id === id);
+    const target = listRes.obj.find((x) => x.id === id);
     if (!target) return;
-    
+
+    await populateInboundProtocolOptions();
+
     setEditInboundId(id);
-    
-    document.getElementById("ib-remark").value = target.remark;
-    document.getElementById("ib-port").value = target.port;
-    
-    const protoSelect = document.getElementById("ib-protocol");
-    protoSelect.value = target.protocol;
-    protoSelect.disabled = true; // Lock protocol editing
 
-    await handleProtocolChange(target.protocol);
+    ui.setValue("inboundModal.remark", target.remark);
+    ui.setValue("inboundModal.port", target.port);
+    ui.setValue("inboundModal.protocol", target.protocol);
+    ui.setDisabled("inboundModal.protocol", true);
 
-    const coreSelect = document.getElementById("ib-core");
-    if (coreSelect) {
-        coreSelect.value = target.core || (target.protocol === "hysteria2" ? "hysteria" : "xray");
-        coreSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-    
-    document.getElementById("inbound-modal-title").innerText = t("inbound_edit_title", "Редактирование подключения");
-    document.querySelector("#inbound-form button[type='submit']").innerText = t("client_btn_save", "Сохранить");
-    
+    ui.setText("inboundModal.title", t("inbound_edit_title", "Редактирование подключения"));
+    ui.setText("inboundModal.submitBtn", t("client_btn_save", "Сохранить"));
+
     const settings = JSON.parse(target.settings || "{}");
     const streamSettings = JSON.parse(target.streamSettings || "{}");
     const sniffing = JSON.parse(target.sniffing || "{}");
-    
-    setOriginalClients(settings.clients || []);
-    
-    // Expiry and total limits
-    document.getElementById("ib-total").value = target.total ? (target.total / (1024 * 1024 * 1024)) : 0;
-    if (target.expiryTime > 0) {
-        const date = new Date(target.expiryTime);
-        const pad = (num) => String(num).padStart(2, '0');
-        const formatted = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-        document.getElementById("ib-expiry-time").value = formatted;
-    } else {
-        document.getElementById("ib-expiry-time").value = "";
-    }
-    
-    // Sniffing
-    applySniffingToForm(sniffing);
+    const singboxOnly = ["tuic", "shadowtls", "anytls", "mixed", "naive", "direct", "redirect", "tproxy", "hysteria1"];
+    const inboundCore = target.core || (target.protocol === "hysteria2" ? "hysteria" : (singboxOnly.includes(String(target.protocol || "").toLowerCase()) ? "singbox" : "xray"));
 
-    if (target.protocol === "vless" || target.protocol === "vmess" || target.protocol === "trojan") {
-        const net = streamSettings.network || "tcp";
-        const sec = streamSettings.security || "none";
-        document.getElementById("ib-network").value = net;
-        document.getElementById("ib-security").value = sec;
-        
-        const inboundCore = target.core || (target.protocol === "hysteria2" ? "hysteria" : "xray");
-        if (inboundCore === "singbox") {
-            populateSingboxSettings(target.protocol, sec, net, streamSettings, settings);
-        } else {
-            populateXraySettings(target.protocol, sec, net, streamSettings, settings);
-        }
-    } else if (target.protocol === "shadowsocks") {
-        const ssMethodElem = document.getElementById("ib-ss-method");
-        if (ssMethodElem) ssMethodElem.value = settings.method || "aes-256-gcm";
-    } else if (target.protocol === "hysteria2") {
-        populateHysteriaSettings(streamSettings);
-    }
-    
-    ["ib-protocol", "ib-core", "ib-network", "ib-security", "ib-tcp-type", "ib-reality-fp", "ib-tls-fp", "ib-ss-method", "ib-fallback-xver"].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.dispatchEvent(new Event("change", { bubbles: true }));
+    setOriginalClients(settings.clients || []);
+
+    await populateFormFromJson({
+        remark: target.remark,
+        port: target.port,
+        protocol: target.protocol,
+        core: inboundCore,
+        settings,
+        streamSettings,
+        sniffing,
+        total: target.total || 0,
+        expiryTime: target.expiryTime || 0,
     });
 
-    updateFormToggles();
-    updateTabVisibility(target.protocol);
-    switchInboundModalTab("basic");
-    document.getElementById("inbound-modal").classList.add("active");
+    ui.openModal("inboundModal.root");
 }

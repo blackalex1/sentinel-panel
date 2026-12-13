@@ -1,7 +1,15 @@
 import { apiFetch } from "../../api.js";
-import { formatBytes } from "../../ui.js";
-import { t } from "../../i18n.js";
-import { openLinksModal, openEditClientModal, deleteClient } from "../../clients.js";
+import { escapeHtml, formatBytes } from "../../ui.js";
+import { t, tHtml } from "../../i18n.js";
+import { ensureClientsReady } from "../tab_loaders.js";
+import { ui } from "../../../facade/index.js";
+import {
+    sanitizeEmailId,
+    isClientOnline,
+    formatClientStatusHtml,
+    formatClientLimitsHtml,
+    formatClientExpiry,
+} from "../shared/client_presenter.js";
 
 export let dashboardClients = [];
 export let lastOnlines = [];
@@ -10,11 +18,67 @@ let dashClientsSortCol = "email";
 let dashClientsSortDir = "asc";
 let isDashHeaderSortInit = false;
 let isDashboardSearchInitialized = false;
+const boundSummaryLists = new WeakSet();
+
+function renderDashboardInboundsSummary(inbounds, clients) {
+    const listEl = ui.el("dashboard.inboundsSummary.list");
+    if (!listEl) return;
+
+    const totalInbounds = inbounds.length;
+    const activeInbounds = inbounds.filter(ib => Boolean(ib.enable)).length;
+    ui.setText(
+        "dashboard.inboundsSummary.badge",
+        t("dash_inbounds_summary_badge", { total: totalInbounds, active: activeInbounds })
+    );
+
+    const onlineClients = clients.filter(c => isClientOnline(c, lastOnlines)).length;
+    const blockedClients = clients.filter(c => !c.enable || Boolean(c.blockReason)).length;
+    ui.setText(
+        "dashboard.inboundsSummary.clientsCount",
+        t("dash_clients_summary_count", { online: onlineClients, total: clients.length, blocked: blockedClients })
+    );
+
+    ui.renderList("dashboard.inboundsSummary.list", inbounds, (ib, _idx, tplRoot) => {
+        let parsed = {};
+        try {
+            parsed = JSON.parse(ib.settings || "{}");
+        } catch (_e) {}
+        const clientsCnt = Array.isArray(parsed.clients) ? parsed.clients.length : 0;
+        const isOn = Boolean(ib.enable);
+        const target = tplRoot || document.createElement("div");
+
+        ui.fillTemplate(target, {
+            text: {
+                protocol: String(ib.protocol || "").toUpperCase(),
+                remark: `${ib.remark || `#${ib.id}`} (:${ib.port || "?"})`,
+                clients: t("dash_clients_short_count", { count: clientsCnt }),
+                stateText: isOn ? "ON" : "OFF",
+            },
+            attrs: {
+                "open-inbound-summary": { "data-id": ib.id },
+            },
+            states: {
+                stateBadge: isOn ? "enabled" : "disabled",
+            },
+        });
+        return target;
+    }, {
+        templateKey: "dashboard.inboundsSummary.itemTemplate",
+        emptyState: () => {
+            const empty = document.createElement("div");
+            empty.className = "block-item";
+            empty.innerHTML = `<span class="text-muted">${escapeHtml(t("no_inbounds", "Нет подключений"))}</span>`;
+            return empty;
+        },
+    });
+}
 
 export async function loadDashboardClients() {
     try {
-        const inboundsRes = await apiFetch("/panel/api/inbounds/list");
-        const onlinesRes = await apiFetch("/panel/api/clients/onlines", { method: "POST" });
+        const [inboundsRes, onlinesRes] = await Promise.all([
+            apiFetch("/panel/api/inbounds/list"),
+            apiFetch("/panel/api/clients/onlines", { method: "POST" }),
+        ]);
         if (!inboundsRes || !inboundsRes.success || !onlinesRes || !onlinesRes.success) return;
 
         lastOnlines = onlinesRes.obj || [];
@@ -54,6 +118,7 @@ export async function loadDashboardClients() {
         tempClients.sort((a, b) => a.email.localeCompare(b.email));
         dashboardClients = tempClients;
 
+        renderDashboardInboundsSummary(inboundsRes.obj || [], tempClients);
         filterAndRenderClients();
         setupDashboardClientsListeners();
     } catch (err) {
@@ -62,26 +127,14 @@ export async function loadDashboardClients() {
 }
 
 export function filterAndRenderClients() {
-    const tableBody = document.getElementById("dashboard-clients-table-body");
+    const tableBody = ui.el("dashboard.clients.tableBody");
     if (!tableBody) return;
 
-    const searchInput = document.getElementById("dashboard-clients-search");
-    const onlineFilter = document.getElementById("dashboard-filter-online");
-    const blockedFilter = document.getElementById("dashboard-filter-blocked");
+    const searchQuery = String(ui.getValue("dashboard.clients.searchInput") || "").toLowerCase().trim();
+    const showOnlyOnline = Boolean(ui.getValue("dashboard.clients.filterOnline"));
+    const showOnlyBlocked = Boolean(ui.getValue("dashboard.clients.filterBlocked"));
 
-    const searchQuery = searchInput ? searchInput.value.toLowerCase().trim() : "";
-    const showOnlyOnline = onlineFilter ? onlineFilter.checked : false;
-    const showOnlyBlocked = blockedFilter ? blockedFilter.checked : false;
-
-    const onlinesLower = (lastOnlines || []).map(o => String(o).toLowerCase());
-    const checkIsOnline = (c) => {
-        const email = String(c.email || "");
-        const rawId = c.rawClient ? String(c.rawClient.id || "") : "";
-        return lastOnlines.includes(email) ||
-               (rawId && lastOnlines.includes(rawId)) ||
-               onlinesLower.includes(email.toLowerCase()) ||
-               (rawId && onlinesLower.includes(rawId.toLowerCase()));
-    };
+    const checkIsOnline = (c) => isClientOnline(c, lastOnlines);
 
     // Filter
     const filtered = dashboardClients.filter(c => {
@@ -137,86 +190,73 @@ export function filterAndRenderClients() {
     });
 
     // Update header icons
-    const dashHeaders = document.querySelectorAll("th[dash-sort]");
-    dashHeaders.forEach(th => {
+    ui.all("dashboard.clients.sortHeaders").forEach(th => {
         const col = th.getAttribute("dash-sort");
         const iconSpan = th.querySelector(".sort-icon");
-        if (col === dashClientsSortCol) {
-            th.style.color = "var(--accent-cyan, #06b6d4)";
-            if (iconSpan) iconSpan.innerText = dashClientsSortDir === "asc" ? "▲" : "▼";
-        } else {
-            th.style.color = "";
-            if (iconSpan) iconSpan.innerText = "↕";
+        const isActive = col === dashClientsSortCol;
+        if (typeof th.setAttribute === "function") {
+            th.setAttribute("data-sort-active", isActive ? "true" : "false");
         }
+        if (iconSpan) iconSpan.innerText = isActive ? (dashClientsSortDir === "asc" ? "▲" : "▼") : "↕";
     });
 
     // Render
-    tableBody.innerHTML = "";
-    if (filtered.length === 0) {
-        tableBody.innerHTML = `
-            <tr>
-                <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 30px;">
-                    ${t("no_matching_clients", "Клиенты не найдены")}
-                </td>
-            </tr>
-        `;
-        return;
-    }
+    ui.renderList("dashboard.clients.tableBody", filtered, (c, _idx, tplRoot) => {
+        const isOnline = checkIsOnline(c);
 
-    filtered.forEach(c => {
-        const isOnline = lastOnlines.includes(c.email);
-        
-        let statusHtml = "";
-        if (!c.enable) {
-            const reasonStr = c.blockReason || t("client_status_blocked", "Заблокирован");
-            statusHtml = `<span class="badge inactive" title="${t("client_block_reason_title", "Причина")}: ${reasonStr}" style="cursor: help;">${t("client_status_blocked", "Бан ⚠️")}</span>`;
-        } else if (isOnline) {
-            statusHtml = `<span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); box-shadow: 0 0 10px rgba(16, 185, 129, 0.2);"><span style="display: inline-block; width: 7px; height: 7px; background: #10b981; border-radius: 50%; margin-right: 6px; vertical-align: middle; box-shadow: 0 0 6px #10b981;"></span>${t("client_status_online", "Онлайн")}</span>`;
+        const safeEmailHtml = escapeHtml(c.email);
+        const safeRemarkHtml = escapeHtml(c.inboundRemark);
+        const safeProtoHtml = escapeHtml(String(c.inboundProtocol || "").toUpperCase());
+
+        const statusHtml = formatClientStatusHtml(c.enable, isOnline, c.blockReason);
+        const limitText = formatClientLimitsHtml(c.totalGB, c.limitIp);
+        const expiryDate = formatClientExpiry(c.expiryTime);
+        const emailSafe = sanitizeEmailId(c.email);
+
+        let tr = null;
+        if (tplRoot) {
+            ui.fillTemplate(tplRoot, {
+                text: {
+                    email: c.email,
+                    inbound: `${String(c.inboundProtocol || "").toUpperCase()} (${c.inboundRemark})`,
+                    up: formatBytes(c.up),
+                    down: formatBytes(c.down),
+                    expiry: expiryDate,
+                },
+                html: {
+                    status: statusHtml,
+                    limits: limitText,
+                },
+                states: {
+                    status: !c.enable ? "disabled" : (isOnline ? "online" : "offline"),
+                },
+            });
+            tr = tplRoot;
         } else {
-            statusHtml = `<span class="badge" style="background: rgba(255, 255, 255, 0.04); color: var(--text-secondary); border: 1px solid rgba(255, 255, 255, 0.08);"><span style="display: inline-block; width: 6px; height: 6px; background: var(--text-muted); border-radius: 50%; margin-right: 6px; vertical-align: middle; opacity: 0.5;"></span>${t("client_status_offline", "Офлайн")}</span>`;
+            tr = document.createElement("tr");
+            tr.innerHTML = `
+                <td class="client-email-cell" title="${safeEmailHtml}"><strong>${safeEmailHtml}</strong></td>
+                <td>${statusHtml}</td>
+                <td>
+                    <a href="#" class="inbound-link" data-action="open-inbound" id="db-link-inbound-${c.inboundId}-${emailSafe}" style="color: var(--primary-color, #a855f7); text-decoration: none; font-weight: 500; transition: color 0.2s;">
+                        ${safeProtoHtml} (${safeRemarkHtml})
+                    </a>
+                </td>
+                <td><span style="display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;"><i class="fa-solid fa-arrow-up" style="color: var(--accent-purple, #8a92e6); font-size: 11px;"></i> ${formatBytes(c.up)} <span style="opacity: 0.4;">|</span> <i class="fa-solid fa-arrow-down" style="color: var(--accent-green, #38b266); font-size: 11px;"></i> ${formatBytes(c.down)}</span></td>
+                <td>${limitText}</td>
+                <td>${expiryDate}</td>
+                <td>
+                    <div class="actions-group">
+                        <button class="table-action-btn links-btn" data-action="links" id="db-btn-links-${c.inboundId}-${emailSafe}" title="${tHtml("links_modal_title", "Ссылки подключения")}"><i class="fa-solid fa-qrcode"></i></button>
+                        <button class="table-action-btn edit-btn" data-action="edit" id="db-btn-edit-${c.inboundId}-${emailSafe}" title="${tHtml("inbound_btn_edit", "Редактировать")}"><i class="fa-regular fa-pen-to-square"></i></button>
+                        <button class="table-action-btn delete-btn" data-action="delete" id="db-btn-del-${c.inboundId}-${emailSafe}" title="${tHtml("inbound_btn_delete", "Удалить")}"><i class="fa-regular fa-trash-can"></i></button>
+                    </div>
+                </td>
+            `;
         }
 
-        const trafficLimit = c.totalGB > 0 ? `${c.totalGB} GB` : t("client_status_unlimited", "Безлимит");
-        const ipLimit = c.limitIp > 0 ? `IP: ${c.limitIp}` : "IP: ♾️";
-        const limitText = `
-            <div style="display: flex; flex-direction: column; font-size: 13px; gap: 2px;">
-                <span>📊 ${trafficLimit}</span>
-                <span style="color: var(--text-secondary);">🖥️ ${ipLimit}</span>
-            </div>
-        `;
-
-        const expiryDate = c.expiryTime > 0 
-            ? new Date(c.expiryTime * 1000).toLocaleDateString() 
-            : t("client_status_never_expires", "Бессрочно");
-
-        const emailSafe = c.email.replace(/@/g, '_').replace(/\./g, '_');
-
-        const tr = document.createElement("tr");
-
-        tr.innerHTML = `
-            <td class="client-email-cell" title="${c.email}"><strong>${c.email}</strong></td>
-            <td>${statusHtml}</td>
-            <td>
-                <a href="#" class="inbound-link" id="db-link-inbound-${c.inboundId}-${emailSafe}" style="color: var(--primary-color, #a855f7); text-decoration: none; font-weight: 500; transition: color 0.2s;">
-                    ${c.inboundProtocol.toUpperCase()} (${c.inboundRemark})
-                </a>
-            </td>
-            <td>⬆️ ${formatBytes(c.up)} | ⬇️ ${formatBytes(c.down)}</td>
-            <td>${limitText}</td>
-            <td>${expiryDate}</td>
-            <td>
-                <div class="actions-group">
-                    <button class="table-action-btn links-btn" id="db-btn-links-${c.inboundId}-${emailSafe}" title="${t("links_modal_title", "Ссылки подключения")}"><i class="fa-solid fa-qrcode"></i></button>
-                    <button class="table-action-btn edit-btn" id="db-btn-edit-${c.inboundId}-${emailSafe}" title="${t("inbound_btn_edit", "Редактировать")}"><i class="fa-regular fa-pen-to-square"></i></button>
-                    <button class="table-action-btn delete-btn" id="db-btn-del-${c.inboundId}-${emailSafe}" title="${t("inbound_btn_delete", "Удалить")}"><i class="fa-regular fa-trash-can"></i></button>
-                </div>
-            </td>
-        `;
-
-        tableBody.appendChild(tr);
-
-        // Add event listeners to the inline elements
-        const inboundLink = document.getElementById(`db-link-inbound-${c.inboundId}-${emailSafe}`);
+        // Bind row actions cleanly for both custom <template> skins and default rows
+        const inboundLink = tr.querySelector('[data-action="open-inbound"], .inbound-link');
         if (inboundLink) {
             inboundLink.addEventListener("click", (e) => {
                 e.preventDefault();
@@ -226,71 +266,87 @@ export function filterAndRenderClients() {
             });
         }
 
-        const linksBtn = document.getElementById(`db-btn-links-${c.inboundId}-${emailSafe}`);
+        const linksBtn = tr.querySelector('[data-action="links"], .links-btn');
         if (linksBtn) {
-            linksBtn.addEventListener("click", () => openLinksModal(c.inboundId, c.email));
+            linksBtn.addEventListener("click", async () => {
+                const { openLinksModal } = await ensureClientsReady();
+                return openLinksModal(c.inboundId, c.email);
+            });
         }
 
-        const editBtn = document.getElementById(`db-btn-edit-${c.inboundId}-${emailSafe}`);
+        const editBtn = tr.querySelector('[data-action="edit"], .edit-btn');
         if (editBtn) {
-            editBtn.addEventListener("click", () => openEditClientModal(c.inboundId, c.rawClient));
+            editBtn.addEventListener("click", async () => {
+                const { openEditClientModal } = await ensureClientsReady();
+                return openEditClientModal(c.inboundId, c.rawClient);
+            });
         }
 
-        const delBtn = document.getElementById(`db-btn-del-${c.inboundId}-${emailSafe}`);
+        const delBtn = tr.querySelector('[data-action="delete"], .delete-btn');
         if (delBtn) {
-            delBtn.addEventListener("click", () => deleteClient(
-                c.inboundId, 
-                c.rawClient.id || c.rawClient.password || c.rawClient.client_uuid_or_pwd, 
-                async () => {
-                    await loadDashboardClients();
-                }
-            ));
+            delBtn.addEventListener("click", async () => {
+                const { deleteClient } = await ensureClientsReady();
+                return deleteClient(
+                    c.inboundId,
+                    c.rawClient.id || c.rawClient.password || c.rawClient.client_uuid_or_pwd,
+                    async () => {
+                        await loadDashboardClients();
+                    }
+                );
+            });
         }
+
+        return tr;
+    }, {
+        templateKey: "dashboard.clients.rowTemplate",
+        emptyState: () => {
+            const emptyTr = document.createElement("tr");
+            emptyTr.innerHTML = `
+                <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 30px;">
+                    ${tHtml("no_matching_clients", "Клиенты не найдены")}
+                </td>
+            `;
+            return emptyTr;
+        },
     });
 }
 
 export function setupDashboardClientsListeners() {
-    const dashHeaders = document.querySelectorAll("th[dash-sort]");
     if (!isDashHeaderSortInit) {
-        dashHeaders.forEach(th => {
-            th.addEventListener("click", () => {
-                const col = th.getAttribute("dash-sort");
-                if (dashClientsSortCol === col) {
-                    dashClientsSortDir = dashClientsSortDir === "asc" ? "desc" : "asc";
-                } else {
-                    dashClientsSortCol = col;
-                    dashClientsSortDir = "asc";
-                }
-                filterAndRenderClients();
-            });
+        ui.on("dashboard.clients.sortHeaders", "click", (e) => {
+            const col = e.currentTarget.getAttribute("dash-sort");
+            if (dashClientsSortCol === col) {
+                dashClientsSortDir = dashClientsSortDir === "asc" ? "desc" : "asc";
+            } else {
+                dashClientsSortCol = col;
+                dashClientsSortDir = "asc";
+            }
+            filterAndRenderClients();
         });
         isDashHeaderSortInit = true;
     }
 
     if (isDashboardSearchInitialized) return;
-    
-    const searchInput = document.getElementById("dashboard-clients-search");
-    const onlineFilter = document.getElementById("dashboard-filter-online");
-    const blockedFilter = document.getElementById("dashboard-filter-blocked");
-    const refreshBtn = document.getElementById("dashboard-clients-refresh");
 
-    if (searchInput) {
-        searchInput.addEventListener("input", () => filterAndRenderClients());
-    }
-    if (onlineFilter) {
-        onlineFilter.addEventListener("change", () => filterAndRenderClients());
-    }
-    if (blockedFilter) {
-        blockedFilter.addEventListener("change", () => filterAndRenderClients());
-    }
-    if (refreshBtn) {
-        refreshBtn.addEventListener("click", async () => {
-            const spinIcon = refreshBtn.querySelector("i");
-            if (spinIcon) spinIcon.classList.add("fa-spin");
-            await loadDashboardClients();
-            if (spinIcon) spinIcon.classList.remove("fa-spin");
+    const summaryEl = ui.el("dashboard.inboundsSummary.list");
+    if (summaryEl && !boundSummaryLists.has(summaryEl)) {
+        boundSummaryLists.add(summaryEl);
+        ui.delegate("dashboard.inboundsSummary.list", '[data-action="open-inbound-summary"]', "click", (_e, matchedEl) => {
+            const id = Number(matchedEl.getAttribute("data-id"));
+            if (!Number.isNaN(id)) openClientsModal(id);
         });
     }
+
+    ui.on("dashboard.clients.searchInput", "input", () => filterAndRenderClients());
+    ui.on("dashboard.clients.filterOnline", "change", () => filterAndRenderClients());
+    ui.on("dashboard.clients.filterBlocked", "change", () => filterAndRenderClients());
+    ui.on("dashboard.clients.refreshBtn", "click", async (e) => {
+        const refreshBtn = e.currentTarget;
+        const spinIcon = refreshBtn.querySelector("i");
+        if (spinIcon) spinIcon.classList.add("fa-spin");
+        await loadDashboardClients();
+        if (spinIcon) spinIcon.classList.remove("fa-spin");
+    });
 
     isDashboardSearchInitialized = true;
 }

@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, Request
 
 from backend.cores.xray import (
@@ -7,11 +8,8 @@ from backend.cores.xray import (
 
 router = APIRouter()
 
-@router.get("/api/xray/version")
-async def xray_version(request: Request, include_prerelease: bool = False):
-    import backend.routes.xray as xray_facade
-    if not xray_facade.check_auth(request):
-        return xray_facade.decoy_response()
+
+def _fetch_xray_version_payload(include_prerelease: bool) -> dict:
     info = get_latest_xray_version_info(include_prerelease=include_prerelease)
     releases = get_xray_releases(include_prerelease=include_prerelease)
     current_installed = get_installed_xray_version()
@@ -32,26 +30,40 @@ async def xray_version(request: Request, include_prerelease: bool = False):
         latest_ver = current_installed
 
     return {
-        "success": True, 
-        "current": current_installed, 
+        "success": True,
+        "current": current_installed,
         "latest": latest_ver,
         "download_url": download_url,
         "is_prerelease": is_pre,
-        "versions": releases
+        "versions": releases,
     }
+
+
+@router.get("/api/xray/version")
+async def xray_version(request: Request, include_prerelease: bool = False):
+    import backend.routes.xray as xray_facade
+    if not xray_facade.check_auth(request):
+        return xray_facade.decoy_response()
+    return await asyncio.to_thread(_fetch_xray_version_payload, include_prerelease)
+
+
+def _apply_xray_update(download_url: str) -> str:
+    stop_xray()
+    version = download_xray_core(download_url=download_url)
+    start_xray()
+    return version
+
 
 @router.post("/api/xray/update")
 async def xray_update(request: Request, payload: dict):
     import backend.routes.xray as xray_facade
     if not xray_facade.check_auth(request):
         return xray_facade.decoy_response()
-        
+
     download_url = payload.get("download_url")
     try:
-        stop_xray()
-        version = download_xray_core(download_url)
-        start_xray()
+        version = await asyncio.to_thread(_apply_xray_update, download_url)
         return {"success": True, "version": version}
     except Exception as e:
-        start_xray()
+        await asyncio.to_thread(start_xray)
         return {"success": False, "msg": str(e)}

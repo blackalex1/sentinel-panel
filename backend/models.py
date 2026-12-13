@@ -138,6 +138,7 @@ class RoutingRule(Base):
     users = Column(String, nullable=True)             # JSON list of user emails
     domains = Column(String, nullable=True)           # JSON list
     ips = Column(String, nullable=True)               # JSON list
+    ports = Column(String, nullable=True)             # JSON list
     protocols = Column(String, nullable=True)         # JSON list
     enable = Column(Integer, default=1)
     sort_order = Column(Integer, default=0)

@@ -5,10 +5,21 @@ import json
 import httpx
 from backend.database import get_setting
 from backend.alerts.geoip import get_server_ip
+from backend.infra.i18n import t, get_lang
 
 active_activity_cards = {}
 
 _last_new_ip_alerts = {}
+
+
+def _format_duration(seconds: int, lang: str) -> str:
+    """Formats session duration concisely in the active locale."""
+    secs = max(0, int(seconds))
+    if secs < 60:
+        return t("duration_sec", lang=lang, category="backend", s=secs)
+    if secs < 3600:
+        return t("duration_min_sec", lang=lang, category="backend", m=secs // 60, s=secs % 60)
+    return t("duration_hr_min", lang=lang, category="backend", h=secs // 3600, m=(secs % 3600) // 60)
 
 def is_new_ip_in_cooldown(username: str, client_ip: str, now: float = None) -> bool:
     if now is None:
@@ -28,10 +39,11 @@ def mark_new_ip_alert_sent(username: str, client_ip: str, now: float = None):
     _last_new_ip_alerts[(username.lower(), client_ip)] = now
 
 def format_card_msg(host_ip, username, protocol, lines, tx, rx):
+    lang = get_lang()
     displayed_lines = lines[-15:]
     timeline = "\n".join(displayed_lines)
     if len(lines) > 15:
-        timeline = "<i>... показать ещё ...</i>\n" + timeline
+        timeline = t("cc_timeline_more", lang=lang, category="backend") + timeline
         
     def format_bytes(b):
         if b < 1024:
@@ -45,14 +57,14 @@ def format_card_msg(host_ip, username, protocol, lines, tx, rx):
             
     download = format_bytes(tx)
     upload = format_bytes(rx)
-    traffic_str = f"📥 <b>Скачано:</b> <code>{download}</code> | 📤 <b>Загружено:</b> <code>{upload}</code>\n\n"
+    traffic_str = t("cc_traffic_stats", lang=lang, category="backend", download=download, upload=upload)
     
     text = (
-        f"📊 <b>[{protocol}: {host_ip}] Активность сессии</b>\n"
+        f"{t('cc_card_title', lang=lang, category='backend', protocol=protocol, host_ip=host_ip)}"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"👤 <b>Пользователь:</b> <code>{username}</code>\n\n"
+        f"{t('cc_user_label', lang=lang, category='backend', username=username)}"
         f"{traffic_str}"
-        f"📋 <b>Хронология событий:</b>\n"
+        f"{t('cc_timeline_header', lang=lang, category='backend')}"
         f"{timeline}"
     )
     return text
@@ -122,17 +134,9 @@ def check_new_ip_and_get_history(username, current_ip, current_timestamp, logs, 
                                 pass
                                 
             if disconnect_time and not duration_str:
-                diff = int(disconnect_time - conn_time)
-                if diff < 0:
-                    diff = 0
-                if diff < 60:
-                    duration_str = f"{diff} сек"
-                elif diff < 3600:
-                    duration_str = f"{diff // 60} мин {diff % 60} сек"
-                else:
-                    duration_str = f"{diff // 3600} ч {(diff % 3600) // 60} мин"
+                duration_str = _format_duration(int(disconnect_time - conn_time), get_lang())
             elif not duration_str:
-                duration_str = "неизвестно"
+                duration_str = t("duration_unknown", lang=get_lang(), category="backend")
                 
             conns.append({
                 "ip": ip,
@@ -167,10 +171,11 @@ async def handle_client_event(action: str, client_ip: str, details_str: str):
     except Exception:
         return
 
+    lang = get_lang()
     username = details.get("username", "Unknown")
     tx = details.get("tx", 0)
     rx = details.get("rx", 0)
-    duration_str = details.get("duration", "неизвестно")
+    duration_str = details.get("duration", t("duration_unknown", lang=lang, category="backend"))
 
     now_time = time.time()
     timestamp = datetime.datetime.now().strftime("%H:%M:%S")
@@ -234,21 +239,21 @@ async def handle_client_event(action: str, client_ip: str, details_str: str):
                     time_formatted = datetime.datetime.fromtimestamp(h["timestamp"]).strftime("%d.%m %H:%M")
                     history_lines.append(f"• <code>{h['ip']}</code> ({time_formatted}) — {h['duration']}")
                 
-                history_text = "\n".join(history_lines) if history_lines else "нет предыдущих подключений"
+                history_text = "\n".join(history_lines) if history_lines else t("cc_no_prior_connections", lang=lang, category="backend")
                 
                 alert_text = (
-                    f"🚨 <b>[{protocol} Security: {host_ip}] Обнаружено подключение с нового IP!</b>\n\n"
-                    f"👤 <b>Пользователь:</b> <code>{username}</code>\n"
-                    f"🌐 <b>Новый IP-адрес:</b> <code>{client_ip}</code> ⚠️ [ВНИМАНИЕ]\n"
-                    f"🕒 <b>Время:</b> <code>{timestamp}</code>\n\n"
-                    f"📋 <b>Предыдущие подключения (для сравнения):</b>\n"
+                    f"{t('cc_new_ip_title', lang=lang, category='backend', protocol=protocol, host_ip=host_ip)}"
+                    f"{t('cc_user_label', lang=lang, category='backend', username=username)}"
+                    f"{t('cc_new_ip_address', lang=lang, category='backend', client_ip=client_ip)}"
+                    f"{t('cc_time_bold', lang=lang, category='backend', timestamp=timestamp)}"
+                    f"{t('cc_prev_connections_header', lang=lang, category='backend')}"
                     f"{history_text}"
                 )
                 inline_buttons = {
                     "inline_keyboard": [
                         [
-                            {"text": f"➕ Одобрить IP ({client_ip})", "callback_data": f"tg_allow_ip:{username}:{client_ip}"},
-                            {"text": "🔴 Заблокировать", "callback_data": f"tg_block_client:{username}"}
+                            {"text": t("cc_btn_approve_ip", lang=lang, category="backend", client_ip=client_ip), "callback_data": f"tg_allow_ip:{username}:{client_ip}"},
+                            {"text": t("cc_btn_block", lang=lang, category="backend"), "callback_data": f"tg_block_client:{username}"}
                         ]
                     ]
                 }
@@ -258,7 +263,7 @@ async def handle_client_event(action: str, client_ip: str, details_str: str):
         except Exception as e:
             logging.error(f"[Telegram Client Alerts] Error checking new IP: {e}")
 
-        event_line = f"🟢 <code>[{timestamp}]</code> Подключение с <code>{client_ip}</code>"
+        event_line = t("cc_event_connect", lang=lang, category="backend", timestamp=timestamp, client_ip=client_ip)
         if card and is_card_active(card, now_time):
             card['lines'].append(event_line)
             card['last_activity_at'] = now_time
@@ -294,19 +299,13 @@ async def handle_client_event(action: str, client_ip: str, details_str: str):
                 conn_list = card['connections'].get(client_ip, [])
                 if conn_list:
                     conn_time = conn_list.pop(0)
-                    duration_sec = int((datetime.datetime.now() - conn_time).total_seconds())
-                    if duration_sec < 60:
-                        duration_str = f"{duration_sec} сек"
-                    elif duration_sec < 3600:
-                        duration_str = f"{duration_sec // 60} мин {duration_sec % 60} сек"
-                    else:
-                        duration_str = f"{duration_sec // 3600} ч {(duration_sec % 3600) // 60} мин"
+                    duration_str = _format_duration(int((datetime.datetime.now() - conn_time).total_seconds()), lang)
             else:
                 conn_list = card['connections'].get(client_ip, [])
                 if conn_list:
                     conn_list.pop(0)
                     
-            event_line = f"🔴 <code>[{timestamp}]</code> Отключение <code>{client_ip}</code> — {duration_str}"
+            event_line = t("cc_event_disconnect", lang=lang, category="backend", timestamp=timestamp, client_ip=client_ip, duration=duration_str)
             card['lines'].append(event_line)
             
             msg_text = format_card_msg(host_ip, username, protocol, card['lines'], tx, rx)
@@ -315,10 +314,10 @@ async def handle_client_event(action: str, client_ip: str, details_str: str):
             await edit_all(card['admin_messages'], msg_text)
         else:
             msg_text = (
-                f"🔴 <b>[{protocol}: {host_ip}] Клиент отключился</b>\n\n"
-                f"👤 Пользователь: <code>{username}</code>\n"
-                f"🌐 IP-адрес: <code>{client_ip}</code>\n"
-                f"🕒 Время: <code>{timestamp}</code>"
+                f"{t('cc_client_disconnected_title', lang=lang, category='backend', protocol=protocol, host_ip=host_ip)}"
+                f"{t('cc_user_plain', lang=lang, category='backend', username=username)}"
+                f"{t('cc_ip_plain', lang=lang, category='backend', client_ip=client_ip)}"
+                f"{t('cc_time_plain', lang=lang, category='backend', timestamp=timestamp)}"
             )
             await send_to_all(msg_text)
 

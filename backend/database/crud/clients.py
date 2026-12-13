@@ -104,7 +104,8 @@ def update_client_db(inbound_id: int, old_email: str = None, new_email: str = No
             if block_reason is not None:
                 c.block_reason = block_reason
             elif not c.block_reason:
-                c.block_reason = "Заблокирован администратором"
+                from backend.infra.i18n import t, get_lang
+                c.block_reason = t("admin_blocked", lang=get_lang(), category="backend")
                 
         try:
             from backend.models import ClientTrafficDaily
@@ -154,7 +155,7 @@ def update_client_traffic(inbound_id: int, email: str, up_add: int, down_add: in
                 (ClientStats.inbound_id == inbound_id) &
                 ((ClientStats.email.ilike(email)) | (ClientStats.client_uuid_or_pwd == email))
             ).first()
-        # 3. Domain or token delimiter prefix matching (e.g. 'alice@domain.com' -> 'alice')
+        # 3. Exact username delimiter prefix matching without cross-domain wildcard collisions
         if not c and ("@" in email or ":" in email):
             clean_user = email.split(":")[0].split("@")[0].strip()
             if clean_user:
@@ -162,8 +163,7 @@ def update_client_traffic(inbound_id: int, email: str, up_add: int, down_add: in
                     (ClientStats.inbound_id == inbound_id) &
                     (
                         (ClientStats.email == clean_user) |
-                        (ClientStats.client_uuid_or_pwd == clean_user) |
-                        (ClientStats.email.ilike(f"{clean_user}@%"))
+                        (ClientStats.client_uuid_or_pwd == clean_user)
                     )
                 ).first()
         if c:
@@ -198,14 +198,13 @@ def update_client_traffic_by_email(email: str, up_add: int, down_add: int, core:
             c = session.query(ClientStats).filter(
                 (ClientStats.email.ilike(email)) | (ClientStats.client_uuid_or_pwd == email)
             ).first()
-        # 3. Domain or token delimiter prefix matching (e.g. 'alice@domain.com' -> 'alice')
+        # 3. Exact username delimiter prefix matching without cross-domain wildcard collisions
         if not c and ("@" in email or ":" in email):
             clean_user = email.split(":")[0].split("@")[0].strip()
             if clean_user:
                 c = session.query(ClientStats).filter(
                     (ClientStats.email == clean_user) |
-                    (ClientStats.client_uuid_or_pwd == clean_user) |
-                    (ClientStats.email.ilike(f"{clean_user}@%"))
+                    (ClientStats.client_uuid_or_pwd == clean_user)
                 ).first()
         if c:
             c.up += max(0, up_add)

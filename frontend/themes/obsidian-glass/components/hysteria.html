@@ -1,0 +1,166 @@
+<!-- Obsidian Glass Theme: Hysteria 2 Core Screen -->
+<section id="tab-hysteria" class="tab-content" data-ui="hysteria.root" data-ui-kind="tab">
+    <div class="engine-header">
+        <div class="engine-meta">
+            <span class="core-tile core-tile--lg core-tile--hysteria">
+                <svg width="20" height="15" viewBox="0 0 442.19 323.31" aria-hidden="true"><polygon fill="#10b981" points="72.8 140.45 60.1 285.55 102.51 285.55 111.5 182.86 111.54 182.86 115.21 140.45 72.8 140.45"></polygon><polygon fill="#10b981" points="124.16 37.75 81.76 37.75 76.19 101.36 118.59 101.36 124.16 37.75"></polygon><polygon fill="#10b981" points="318.36 285.56 360.44 285.56 366.01 221.95 323.9 221.95 318.36 285.56"></polygon><polygon fill="#10b981" points="382.09 37.76 340 37.76 329.16 161.66 221.09 161.66 206.95 323.31 292.78 201.84 438.67 201.84 442.19 161.66 371.25 161.66 382.09 37.76"></polygon><polygon fill="#ffbc00" points="149.41 121.47 3.52 121.47 0 161.66 221.09 161.66 235.23 0 149.41 121.47"></polygon></svg>
+            </span>
+            <div>
+                <div class="panel-title">Hysteria 2 Core</div>
+                <div class="toolbar-group" style="gap: 8px; margin-top: 2px;">
+                    <span class="text-muted"><span data-i18n="core_version">Текущая</span>: <strong id="hysteria-curr-version" class="mono text-primary" data-ui="hysteria.currVersion" data-ui-kind="text">--</strong></span>
+                    <span class="text-subtle">→</span>
+                    <span class="text-muted"><span data-i18n="core_latest">Актуальная</span>: <strong id="hysteria-latest-version" class="mono text-success" data-ui="hysteria.latestVersion" data-ui-kind="text">--</strong></span>
+                    <span id="hysteria-prerelease-badge" class="badge warning-badge" data-ui="hysteria.prereleaseBadge" data-ui-kind="state" style="display: none;">Pre-release</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="toolbar-group">
+            <span class="switch-chip">
+                <label class="switch-toggle">
+                    <input id="hysteria-prerelease-toggle" type="checkbox" data-ui="hysteria.prereleaseToggle" data-ui-kind="field" data-ui-control="switch" />
+                    <span class="switch-slider"></span>
+                </label>
+                <label for="hysteria-prerelease-toggle" style="cursor: pointer;" data-i18n="pre_release">Pre-release</label>
+            </span>
+
+            <div class="custom-select-wrapper compact-select" style="min-width: 145px;">
+                <select id="hysteria-version-select" class="glass-select compact-select" data-ui="hysteria.versionSelect" data-ui-kind="field" data-ui-control="select"></select>
+            </div>
+
+            <button type="button" id="hysteria-update-btn" class="btn primary-btn" data-ui="hysteria.updateBtn" data-ui-kind="action" data-ui-variant="primary" data-ui-size="md">
+                <i class="fa-solid fa-cloud-arrow-down"></i>
+                <span data-i18n="update">Обновить</span>
+            </button>
+
+            <button type="button" id="hysteria-restart-btn" class="btn secondary-btn" data-ui="hysteria.restartBtn" data-ui-kind="action" data-ui-variant="secondary" data-ui-size="md">
+                <i class="fa-solid fa-rotate-right"></i>
+                <span data-i18n="restart">Перезапуск</span>
+            </button>
+
+            <button type="button" id="hysteria-stop-btn" class="btn danger-btn" data-ui="hysteria.stopBtn" data-ui-kind="action" data-ui-variant="danger" data-ui-size="md">
+                <i class="fa-solid fa-stop"></i>
+                <span data-i18n="stop">Остановить</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="core-workspace">
+        <div class="core-col-stack">
+            <!-- Hysteria 2 QUIC TLS Certificate Card -->
+            <section id="hysteria-cert-card" class="panel" data-ui="hysteria.certCard" data-ui-kind="container">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <i class="fa-solid fa-shield-halved text-success"></i>
+                        <span data-i18n="hysteria_cert_title">QUIC TLS Сертификат</span>
+                        <span id="hysteria-cert-status-badge" class="badge" data-ui="hysteria.certStatusBadge" data-ui-kind="state">--</span>
+                    </div>
+
+                    <div class="toolbar-group">
+                        <button type="button" id="hysteria-reissue-cert-btn" class="btn secondary-btn" data-ui="hysteria.reissueCertBtn" data-ui-kind="action" data-ui-variant="secondary" data-ui-size="md">
+                            <i class="fa-solid fa-rotate"></i>
+                            <span data-i18n="reissue_cert">Перевыпустить сертификат</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="hysteria-cert-alert-box" class="badge warning-badge" data-ui="hysteria.certAlertBox" data-ui-kind="container" style="display: none; width: 100%; justify-content: flex-start; padding: 10px 12px; margin-bottom: 12px; white-space: normal;">
+                    <ul id="hysteria-cert-alert-list" data-ui="hysteria.certAlertList" data-ui-kind="list" style="margin-left: 16px;"></ul>
+                </div>
+
+                <div class="block-list">
+                    <div class="block-item">
+                        <span class="block-item-tag">SHA-256 Pin</span>
+                        <div class="block-item-meta" style="min-width: 0; max-width: 72%;">
+                            <code id="hysteria-cert-fingerprint" class="mono text-indigo" data-ui="hysteria.certFingerprint" data-ui-kind="text" style="overflow: hidden; text-overflow: ellipsis;">--</code>
+                            <button type="button" id="hysteria-copy-fp-btn" class="icon-btn copy-btn" data-target="hysteria-cert-fingerprint" data-ui="hysteria.copyFpBtn" data-ui-kind="action" data-ui-variant="icon" data-i18n-title="copy" title="Копировать SHA-256" data-ui-size="sm">
+                                <i class="fa-regular fa-copy"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="blocks-grid">
+                        <div class="block-item">
+                            <span class="text-muted">Common Name</span>
+                            <span id="hysteria-cert-cn" class="mono text-strong" data-ui="hysteria.certCn" data-ui-kind="text">--</span>
+                        </div>
+                        <div class="block-item">
+                            <span class="text-muted">SAN / Expiry</span>
+                            <span class="mono text-strong">
+                                <span id="hysteria-cert-sans" data-ui="hysteria.certSans" data-ui-kind="text">--</span>
+                                <span class="text-subtle">·</span>
+                                <span id="hysteria-cert-expiry" data-ui="hysteria.certExpiry" data-ui-kind="text">--</span>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Hysteria 2 Config Editor Panel -->
+            <section class="panel">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <i class="fa-solid fa-file-code text-indigo"></i>
+                        <span data-i18n="core_config">Конфигурация Hysteria 2</span>
+                        <span id="hysteria-config-mode-badge" class="badge" data-ui="hysteria.configModeBadge" data-ui-kind="state">--</span>
+                    </div>
+
+                    <div class="toolbar-group">
+                        <div id="hysteria-inbound-select-wrapper" class="custom-select-wrapper compact-select" data-ui="hysteria.inboundSelectWrapper" data-ui-kind="container" style="min-width: 170px;">
+                            <select id="hysteria-config-inbound-select" class="glass-select compact-select" data-ui="hysteria.configInboundSelect" data-ui-kind="field" data-ui-control="select"></select>
+                        </div>
+
+                        <div class="segmented-control">
+                            <button type="button" id="hysteria-config-tab-parsed" class="btn active" data-ui="hysteria.configTabParsedBtn" data-ui-kind="action" data-ui-variant="tab" data-active="true" data-ui-size="sm">
+                                <span data-i18n="visual_editor">Визуально</span>
+                            </button>
+                            <button type="button" id="hysteria-config-tab-raw" class="btn" data-ui="hysteria.configTabRawBtn" data-ui-kind="action" data-ui-variant="tab" data-ui-size="sm">
+                                <span data-i18n="raw_json">JSON</span>
+                            </button>
+                        </div>
+
+                        <button type="button" id="hysteria-config-save-btn" class="btn success-btn" data-ui="hysteria.configSaveBtn" data-ui-kind="action" data-ui-variant="success" data-ui-size="sm">
+                            <i class="fa-solid fa-check"></i>
+                            <span data-i18n="save_and_apply">Сохранить</span>
+                        </button>
+
+                        <button type="button" id="hysteria-config-reset-btn" class="btn danger-btn" data-ui="hysteria.configResetBtn" data-ui-kind="action" data-ui-variant="danger" data-ui-size="sm">
+                            <i class="fa-solid fa-rotate-left"></i>
+                            <span data-i18n="reset_config">Сброс</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="hysteria-config-parsed-container" data-ui="hysteria.configParsedContainer" data-ui-kind="container"></div>
+
+                <div id="hysteria-config-raw-container" data-ui="hysteria.configRawContainer" data-ui-kind="container" style="display: none;">
+                    <div style="display: flex; justify-content: flex-end; margin-bottom: 8px;">
+                        <button type="button" id="hysteria-config-copy-btn" class="icon-btn copy-btn" data-target="hysteria-config-raw-pre" data-ui="hysteria.configCopyBtn" data-ui-kind="action" data-ui-variant="icon" data-i18n-title="copy" title="Копировать JSON" data-ui-size="sm">
+                            <i class="fa-regular fa-copy"></i>
+                        </button>
+                    </div>
+                    <textarea id="hysteria-config-raw-pre" class="glass-input mono" rows="20" spellcheck="false" data-ui="hysteria.configRawTextarea" data-ui-kind="field" data-ui-control="code" style="min-height: 360px; resize: vertical;"></textarea>
+                </div>
+            </section>
+        </div>
+
+        <!-- Right Column: Live Logs Terminal -->
+        <section class="terminal-card">
+            <div class="terminal-header">
+                <div class="panel-title">
+                    <i class="fa-solid fa-terminal text-success"></i>
+                    <span data-i18n="core_logs">Логи Hysteria 2</span>
+                </div>
+                <div class="toolbar-group">
+                    <button type="button" id="hysteria-copy-logs-btn" class="icon-btn" data-ui="hysteria.copyLogsBtn" data-ui-kind="action" data-ui-variant="icon" data-i18n-title="copy" title="Копировать логи" data-ui-size="sm">
+                        <i class="fa-regular fa-copy"></i>
+                    </button>
+                    <button type="button" id="hysteria-clear-logs-btn" class="icon-btn" data-ui="hysteria.clearLogsBtn" data-ui-kind="action" data-ui-variant="icon" data-i18n-title="clear" title="Очистить логи" data-ui-size="sm">
+                        <i class="fa-regular fa-trash-can"></i>
+                    </button>
+                </div>
+            </div>
+            <pre id="hysteria-logs-terminal" class="terminal-body" data-ui="hysteria.logsTerminal" data-ui-kind="terminal"></pre>
+        </section>
+    </div>
+</section>

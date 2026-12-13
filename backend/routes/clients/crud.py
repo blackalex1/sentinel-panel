@@ -193,7 +193,7 @@ async def update_client_api(request: Request, client_id: str, payload: Optional[
             ib_clients = ib_settings.get("clients", [])
             
             for c in ib_clients:
-                if c.get("email") == client_id or c.get("id") == client_id:
+                if c.get("email") == client_id or c.get("id") == client_id or c.get("password") == client_id:
                     c["email"] = email
                     if "id" in c:
                         c["id"] = c_id

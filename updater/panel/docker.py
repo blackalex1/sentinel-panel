@@ -24,6 +24,7 @@ from ..ui import (
     log_success,
     log_warn,
     run_command,
+    ut,
 )
 
 
@@ -50,7 +51,7 @@ class DockerManager:
 
     def cleanup_conflicting_processes(self) -> None:
         """Kills any stale Python/Agent/Postgres processes holding panel ports."""
-        log_info("Очистка конфликтующих локальных портов (8000, 8080, 5432)...")
+        log_info(ut("docker_cleanup_ports"))
         for port in (8000, 8080, 5432):
             free_port(port)
 
@@ -62,12 +63,12 @@ class DockerManager:
 
     def cleanup_build_artifacts(self) -> None:
         """Removes dangling images and stale BuildKit cache after building."""
-        log_info("Очистка неиспользуемых слоев и кэша сборщика Docker...")
+        log_info(ut("docker_cleanup_cache"))
         try:
             # 1. Удаление висячих (dangling) образов (<none>:<none>) от старых сборок
             run_command(["docker", "image", "prune", "-f"], check=False)
         except Exception as e:
-            log_warn(f"Не удалось выполнить docker image prune: {e}")
+            log_warn(ut("docker_image_prune_warn", error=e))
 
         try:
             # 2. Удаление висячего кэша сборщика BuildKit
@@ -75,12 +76,12 @@ class DockerManager:
             # 3. Удаление всех неиспользуемых слоев кэша сборщика старше 7 дней (168 часов)
             run_command(["docker", "builder", "prune", "-a", "-f", "--filter", "until=168h"], check=False)
         except Exception as e:
-            log_warn(f"Не удалось выполнить docker builder prune: {e}")
+            log_warn(ut("docker_builder_prune_warn", error=e))
 
     def rebuild_and_restart(self) -> bool:
         """Rebuilds Docker image in background and performs zero/minimal-downtime swap."""
         if not shutil.which("docker"):
-            log_error("Docker не установлен на системе.")
+            log_error(ut("docker_not_installed"))
             return False
 
         compose_cmd = self._get_compose_cmd()
@@ -110,10 +111,10 @@ class DockerManager:
                 docker_env["HTTP_PROXY"] = p_url
                 docker_env["HTTPS_PROXY"] = p_url
             else:
-                log_info(f"Прокси {p_url} не отвечает или закрыт, сборка Docker будет выполнена напрямую.")
+                log_info(ut("docker_proxy_dead", url=p_url))
 
         # 2. Phase 1: Background Build while existing container continues serving traffic
-        log_info("Сборка обновленного Docker-образа (панель продолжает работу без даунтайма)...")
+        log_info(ut("docker_building"))
         build_cmd = compose_cmd + ["build", "sentinel-panel"]
         build_success = False
 
@@ -122,41 +123,41 @@ class DockerManager:
             build_success = True
         except Exception as e:
             if docker_env:
-                log_warn(f"Сборка Docker через прокси завершилась с ошибкой ({e}). Повтор напрямую...")
+                log_warn(ut("docker_proxy_build_retry", error=e))
                 try:
                     run_command(build_cmd, cwd=self.project_dir, env=None, check=True)
                     build_success = True
                 except Exception as e_direct:
-                    log_error(f"Ошибка сборки Docker Compose напрямую: {e_direct}")
-                    log_warn("Предыдущая версия панели не останавливалась и продолжает работать.")
+                    log_error(ut("docker_build_direct_err", error=e_direct))
+                    log_warn(ut("docker_prev_running"))
                     return False
             else:
-                log_error(f"Ошибка сборки Docker Compose: {e}")
-                log_warn("Предыдущая версия панели не останавливалась и продолжает работать.")
+                log_error(ut("docker_build_err", error=e))
+                log_warn(ut("docker_prev_running"))
                 return False
 
         if not build_success:
             return False
 
-        log_success("Новый Docker-образ успешно собран!")
+        log_success(ut("docker_built_ok"))
 
         # 4. Phase 2: Instant swap to newly built image (downtime: ~1-2 seconds)
-        log_info("Переключение на новую версию контейнера (docker compose up -d)...")
+        log_info(ut("docker_switching"))
         try:
             run_command(compose_cmd + ["up", "-d", "--remove-orphans"], cwd=self.project_dir, check=True)
-            log_success("Контейнеры Docker успешно запущены с минимальным даунтаймом!")
+            log_success(ut("docker_started_ok"))
             self.cleanup_build_artifacts()
             return True
         except Exception as e_up:
-            log_warn(f"Быстрое переключение завершилось с предупреждением: {e_up}. Попытка восстановления...")
+            log_warn(ut("docker_switch_recover", error=e_up))
             try:
                 self.cleanup_conflicting_processes()
                 run_command(compose_cmd + ["up", "-d", "--force-recreate", "--remove-orphans"], cwd=self.project_dir, check=True)
-                log_success("Контейнеры Docker успешно запущены (восстановлено)!")
+                log_success(ut("docker_started_recovered"))
                 self.cleanup_build_artifacts()
                 return True
             except Exception as e_retry:
-                log_error(f"Критическая ошибка запуска Docker Compose: {e_retry}")
+                log_error(ut("docker_start_crit_err", error=e_retry))
                 return False
 
     def stream_live_logs(self) -> None:

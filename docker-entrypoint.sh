@@ -7,7 +7,7 @@ set -e
 
 # 1. Normalize permissions on host-mounted volumes
 # Automatically adjusts ownership and permissions so appuser (UID 1000) has full read/write access
-for dir in "/app/config" "/app/bin" "/app/backups" "/app/frontend/decoy"; do
+for dir in "/app/config" "/app/bin" "/app/backups" "/app/frontend/decoy" "/app/frontend/themes"; do
     if [ -d "$dir" ]; then
         chown -R appuser:appuser "$dir" 2>/dev/null || true
         chmod -R 775 "$dir" 2>/dev/null || true
@@ -20,12 +20,15 @@ if [ -d "/app/bin" ]; then
     chmod -R 755 /app/bin 2>/dev/null || true
 fi
 
-# Ensure socket directory allows IPC communication with host agent
+# Ensure socket directory allows restricted IPC communication with host agent
 if [ -d "/var/run/sentinel" ]; then
-    chown -R appuser:appuser /var/run/sentinel 2>/dev/null || true
-    chmod 777 /var/run/sentinel 2>/dev/null || true
+    chown -R root:appuser /var/run/sentinel 2>/dev/null || chown -R appuser:appuser /var/run/sentinel 2>/dev/null || true
+    chmod 750 /var/run/sentinel 2>/dev/null || true
+    if [ -e "/var/run/sentinel/.agent_token" ]; then
+        chmod 640 /var/run/sentinel/.agent_token 2>/dev/null || true
+    fi
     if [ -e "/var/run/sentinel/agent.sock" ]; then
-        chmod 666 /var/run/sentinel/agent.sock 2>/dev/null || true
+        chmod 660 /var/run/sentinel/agent.sock 2>/dev/null || true
     fi
 fi
 
@@ -90,7 +93,8 @@ if command -v ping >/dev/null 2>&1 && command -v setcap >/dev/null 2>&1; then
     fi
 fi
 
-# 3. Drop root privileges and execute the main application as appuser
+# 3. Ensure spoofable forwarded proxy env overrides are cleared and drop root privileges
+unset FORWARDED_ALLOW_IPS 2>/dev/null || true
 if [ "$(id -u)" = "0" ]; then
     if [ "$PY_CAP_OK" -eq 1 ]; then
         exec gosu appuser "$@"

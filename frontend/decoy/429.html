@@ -1,0 +1,22 @@
+{% extends "_error_layout.html" %}
+{% block page_title %}429 Too Many Requests{% endblock %}
+{% block accent_theme %}amber{% endblock %}
+{% block badge_label %}HTTP 429 &bull; RATE LIMITED{% endblock %}
+{% block status_tag %}TRAFFIC SHAPER // 429{% endblock %}
+{% block headline %}Rate Limit Temporarily Exceeded{% endblock %}
+{% block lead %}Automated burst protection has temporarily throttled requests from this client session to preserve cluster stability.{% endblock %}
+{% block illustration %}
+<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 14v-4"/>
+    <path d="M12 2a10 10 0 1 0 10 10"/>
+    <path d="M22 2 12 12"/>
+</svg>
+{% endblock %}
+{% block guidance_items %}
+<li>Pause for 30&ndash;60 seconds before retrying so the sliding token bucket resets cleanly.</li>
+<li>Implement exponential backoff with jitter in automated monitoring or API integrations.</li>
+<li>Contact us if your enterprise workload requires elevated sustained request quotas.</li>
+{% endblock %}
+{% block extra_actions %}
+<button type="button" class="btn btn-ghost" id="btn-retry-page">Retry Request</button>
+{% endblock %}

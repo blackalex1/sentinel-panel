@@ -1,59 +1,41 @@
-import os
-import sys
-import json
 import logging
-import subprocess
-import shutil
 import time
-import threading
-import psutil
-from backend.config import XRAY_BIN_NAME, XRAY_BIN_PATH, XRAY_CONFIG_PATH, XRAY_LOG_PATH
-from backend.cores.xray.core import ensure_xray_installed
+from typing import Any, Dict, Optional
+
+from backend.config import XRAY_BIN_PATH, XRAY_CONFIG_PATH
 from backend.cores.xray.config import write_xray_config
-from backend.database import get_all_inbounds, update_client_traffic, update_client_traffic_by_email, update_inbound_traffic
+from backend.cores.xray.core import ensure_xray_installed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
-xray_process = None
 LAST_XRAY_ERROR = ""
+
 
 def get_last_xray_error() -> str:
     global LAST_XRAY_ERROR
     return LAST_XRAY_ERROR
 
-# Хранилище показаний счетчиков gRPC в рамках текущей сессии Xray
-_last_session_stats = {}
 
-def start_xray():
-    """Запускает процесс Xray"""
-    global xray_process, LAST_XRAY_ERROR
+def set_last_xray_error(err: str) -> None:
+    global LAST_XRAY_ERROR
+    LAST_XRAY_ERROR = str(err or "")
+
+
+def start_xray(plan: Optional[Dict[str, Any]] = None) -> bool:
+    """Starts Xray process if required by Go PlanPanelReconcile."""
+    global LAST_XRAY_ERROR
     LAST_XRAY_ERROR = ""
-        
-    inbounds = get_all_inbounds()
-    has_active_xray = False
-    for ib in inbounds:
-        if not ib.get("enable", 1):
-            continue
-        ib_core = ib.get("core") or ("hysteria" if ib.get("protocol") == "hysteria2" else "xray")
-        if ib.get("protocol") != "hysteria2":
-            if ib_core == "xray":
-                has_active_xray = True
-                break
-        else:
-            try:
-                raw_ss = ib.get("stream_settings")
-                if isinstance(raw_ss, str):
-                    stream_settings = json.loads(raw_ss or "{}")
-                elif isinstance(raw_ss, dict):
-                    stream_settings = raw_ss
-                else:
-                    stream_settings = {}
-                if stream_settings.get("hysteria", {}).get("routingViaXray") or stream_settings.get("routing_via_xray"):
-                    has_active_xray = True
-                    break
-            except Exception:
-                pass
-                
+
+    from backend.sentinel_core_bridge import (
+        configure_supervisor,
+        plan_panel_reconcile,
+        start_core,
+        validate_core_config,
+    )
+
+    reconcile = plan if isinstance(plan, dict) else plan_panel_reconcile()
+    has_active_xray = bool((reconcile.get("active_cores") or {}).get("xray"))
+
     if not has_active_xray:
         logging.info("No active Xray inbounds or Hysteria routing via Xray found. Xray core will not be started.")
         stop_xray()
@@ -61,11 +43,13 @@ def start_xray():
 
     stop_xray()
     ensure_xray_installed()
-    write_xray_config()
-    
+    if not write_xray_config():
+        if not LAST_XRAY_ERROR:
+            LAST_XRAY_ERROR = "Failed to generate or write Xray configuration"
+        return False
+
     logging.info("Verifying Xray configuration...")
     try:
-        from backend.sentinel_core_bridge import validate_core_config
         valid, out = validate_core_config("xray", str(XRAY_BIN_PATH), str(XRAY_CONFIG_PATH))
         if not valid:
             logging.error(f"Xray config verification failed: {out}")
@@ -73,21 +57,11 @@ def start_xray():
             return False
     except Exception as e:
         logging.error(f"Failed to run Xray config test: {e}")
-    
-    # Ensure port 10085 (Xray gRPC API) is released before starting
-    import socket
-    for _ in range(15):
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                s.bind(("127.0.0.1", 10085))
-                break
-        except OSError:
-            time.sleep(0.2)
 
     logging.info(f"Starting Xray process via sentinel-core: {XRAY_BIN_PATH}")
     try:
-        from backend.sentinel_core_bridge import start_core
+        api_addr = str(reconcile.get("xray_api_addr") or "127.0.0.1:10085")
+        configure_supervisor(xray_api_addr=api_addr)
         if start_core("xray", str(XRAY_BIN_PATH), str(XRAY_CONFIG_PATH)):
             logging.info("Xray process started successfully via sentinel-core.")
             time.sleep(0.25)
@@ -100,33 +74,24 @@ def start_xray():
 
 
 def stop_xray():
-    """Останавливает процесс Xray через sentinel-core"""
-    global xray_process, _last_session_stats
-    _last_session_stats.clear()
+    """Stops Xray process via sentinel-core supervisor."""
     try:
         from backend.sentinel_core_bridge import stop_core
         stop_core("xray")
         logging.info("Xray process stopped via sentinel-core.")
     except Exception as e:
         logging.error(f"Failed to stop Xray process via sentinel-core: {e}")
-    xray_process = None
     time.sleep(0.1)
 
 
-def restart_xray():
-    """Перезапускает процесс Xray с новым конфигом"""
+def restart_xray(plan: Optional[Dict[str, Any]] = None) -> bool:
+    """Restarts Xray process using reconciled configuration."""
     stop_xray()
-    return start_xray()
+    return start_xray(plan=plan)
 
-def is_xray_running():
-    """Проверяет, запущен ли процесс Xray через sentinel-core supervisor"""
-    global xray_process
-    if xray_process is not None:
-        if xray_process.poll() is None:
-            return True
-        else:
-            xray_process = None
 
+def is_xray_running() -> bool:
+    """Checks Xray status via sentinel-core supervisor."""
     try:
         from backend.sentinel_core_bridge import get_cores_status
         status = get_cores_status()
@@ -139,78 +104,20 @@ def is_xray_running():
                 return True
     except Exception:
         pass
-    
-    for proc in psutil.process_iter(["name", "cmdline"]):
-        try:
-            cmdline = proc.info.get("cmdline") or []
-            if any("-test" in str(arg) for arg in cmdline):
-                continue
-            name = (proc.info.get("name") or "").lower()
-            xray_bin_name = XRAY_BIN_NAME.lower()
-            if name == xray_bin_name or name in ("xray", "xray.exe"):
-                if "pytest" in sys.modules:
-                    target_cfg = os.path.normcase(os.path.abspath(str(XRAY_CONFIG_PATH)))
-                    if any(target_cfg in os.path.normcase(os.path.abspath(str(arg))) or os.path.normcase(str(XRAY_CONFIG_PATH)) in os.path.normcase(str(arg)) for arg in cmdline):
-                        return True
-                else:
-                    return True
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            continue
-            
     return False
 
+
 def query_traffic_stats():
-    """Считывает статистику трафика Xray через sentinel-core и обновляет БД."""
+    """Polls unified traffic deltas via sentinel-core and persists to DB."""
     try:
         from backend.sentinel_core_bridge import query_all_cores_traffic
         query_all_cores_traffic()
     except Exception as e:
         logging.debug(f"Error querying Xray stats via sentinel-core: {e}")
 
-def process_stats_deltas(stats_list):
-    """Вычисляет дельту трафика с момента предыдущего опроса и прибавляет к БД"""
-    global _last_session_stats
-    
-    for stat in stats_list:
-        name = stat.get("name", "")
-        value = int(stat.get("value", 0))
-        
-        prev_val = _last_session_stats.get(name, 0)
-        if value < prev_val:
-            delta = value
-        else:
-            delta = value - prev_val
-            
-        _last_session_stats[name] = value
-        
-        if delta <= 0:
-            continue
-            
-        parts = name.split(">>>")
-        metric_type = parts[0]
-        target = parts[1]
-        direction = parts[3]
-        
-        up_add = delta if direction == "uplink" else 0
-        down_add = delta if direction == "downlink" else 0
-        
-        if metric_type == "user":
-            update_client_traffic_by_email(target, up_add, down_add)
-                
-        elif metric_type == "inbound":
-            if target.startswith("inbound-") and not target.endswith("-socks"):
-                try:
-                    ib_id = int(target.split("-")[1])
-                    update_inbound_traffic(ib_id, up_add, down_add)
-                except ValueError:
-                    pass
-        elif metric_type == "outbound":
-            from backend.database import update_outbound_traffic
-            update_outbound_traffic(target, up_add, down_add)
-
 
 def remove_client_api(inbound_id: int, email: str) -> bool:
-    """Динамически сбрасывает сессии клиента через sentinel-core"""
+    """Drops active client sessions across cores via sentinel-core."""
     try:
         from backend.sentinel_core_bridge import kick_client
         if kick_client(email):
@@ -221,7 +128,7 @@ def remove_client_api(inbound_id: int, email: str) -> bool:
 
 
 def get_xray_logs(lines_count: int = 150) -> list:
-    """Возвращает последние строки логов Xray исключительно из оперативной памяти через sentinel-core ring buffer (zero disk IO)."""
+    """Returns Xray logs from Go sentinel-core in-memory ring buffer."""
     try:
         from backend.sentinel_core_bridge import get_in_memory_core_logs
         mem_lines = get_in_memory_core_logs("xray", lines_count)
@@ -229,10 +136,12 @@ def get_xray_logs(lines_count: int = 150) -> list:
             return [line.strip() for line in mem_lines]
     except Exception:
         pass
-    return ["Лог-буфер пуст."]
+    from backend.infra.i18n import t, get_lang
+    return [t("log_buffer_empty", lang=get_lang(), category="backend")]
+
 
 def log_xray_errors():
-    """Prints last 20 lines of Xray logs to output for easy container debugging."""
+    """Logs last 20 lines of Xray in-memory logs."""
     try:
         logs = get_xray_logs(20)
         logging.error("--- Last 20 lines of Xray log ---")
@@ -241,42 +150,3 @@ def log_xray_errors():
         logging.error("---------------------------------")
     except Exception as e:
         logging.error(f"Failed to output Xray logs: {e}")
-
-def tail_xray_logs():
-    """Background thread to tail xray.log and print to stdout"""
-    global xray_process
-    try:
-        for _ in range(10):
-            if XRAY_LOG_PATH.exists():
-                break
-            time.sleep(0.5)
-            
-        if not XRAY_LOG_PATH.exists():
-            return
-            
-        with open(XRAY_LOG_PATH, "r", encoding="utf-8", errors="ignore") as f:
-            f.seek(0, 2)
-            while xray_process and xray_process.poll() is None:
-                try:
-                    import os
-                    if os.path.exists(XRAY_LOG_PATH):
-                        current_pos = f.tell()
-                        file_size = os.path.getsize(XRAY_LOG_PATH)
-                        if current_pos > file_size:
-                            f.seek(0)
-                except Exception:
-                    pass
-
-                line = f.readline()
-                if not line:
-                    time.sleep(0.5)
-                    continue
-                print(f"[Xray] {line.strip()}", flush=True)
-                try:
-                    from backend.infra.log_streamer import push_log_line
-                    push_log_line("xray", line)
-                except Exception:
-                    pass
-    except Exception as e:
-        logging.error(f"Error tailing Xray logs: {e}")
-

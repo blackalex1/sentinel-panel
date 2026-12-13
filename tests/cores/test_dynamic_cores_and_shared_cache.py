@@ -110,6 +110,15 @@ _skip_no_xray     = pytest.mark.skipif(get_xray_bin() is None,     reason="xray 
 _skip_no_hysteria = pytest.mark.skipif(get_hysteria_bin() is None, reason="hysteria binary not found")
 
 
+def _wait_xray_stopped(timeout_steps: int = 25) -> bool:
+    """Polls until sentinel-core reports Xray daemon stopped (tolerates brief statsquery probes)."""
+    for _ in range(timeout_steps):
+        if not is_xray_running():
+            return True
+        time.sleep(0.2)
+    return False
+
+
 @_skip_no_xray
 @pytest.mark.xdist_group("core_ops")
 def test_dynamic_xray_start():
@@ -129,11 +138,7 @@ def test_dynamic_xray_start():
 
     res = start_xray()
     assert res is True
-    for _ in range(25):
-        if not is_xray_running():
-            break
-        time.sleep(0.2)
-    assert is_xray_running() is False
+    assert _wait_xray_stopped() is True
 
     # 2. Add a valid VLESS inbound + client — xray should start
     from tests.core_verifier import get_free_port
@@ -168,11 +173,7 @@ def test_dynamic_xray_start():
         assert res is True
         assert is_xray_running() is True
         stop_xray()
-        for _ in range(25):
-            if not is_xray_running():
-                break
-            time.sleep(0.2)
-        assert is_xray_running() is False
+        assert _wait_xray_stopped() is True
 
 
 @_skip_no_xray
@@ -213,11 +214,7 @@ def test_dynamic_xray_start_via_hysteria_routing():
     assert res is True
     assert is_xray_running() is True
     stop_xray()
-    for _ in range(25):
-        if not is_xray_running():
-            break
-        time.sleep(0.2)
-    assert is_xray_running() is False
+    assert _wait_xray_stopped() is True
 
 @_skip_no_hysteria
 @pytest.mark.xdist_group("core_ops")

@@ -1,6 +1,8 @@
 import os
 import sys
 import json
+import hmac
+import secrets
 import socket
 import logging
 import signal
@@ -44,6 +46,89 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - [HostAgent] - %(le
 
 SOCKET_DIR = Path("/var/run/sentinel")
 SOCKET_PATH = SOCKET_DIR / "agent.sock"
+TOKEN_PATH = SOCKET_DIR / ".agent_token"
+
+
+def _resolve_socket_gid():
+    """Resolves shared GID (e.g., container appuser UID/GID 1000) for restricted IPC access."""
+    env_gid = os.environ.get("SENTINEL_AGENT_GID", "").strip()
+    if env_gid:
+        try:
+            return int(env_gid)
+        except ValueError:
+            pass
+    try:
+        import grp
+        for grp_name in ("appuser", "sentinel"):
+            try:
+                return grp.getgrnam(grp_name).gr_gid
+            except KeyError:
+                continue
+    except Exception:
+        pass
+    try:
+        st_gid = SOCKET_DIR.stat().st_gid
+        if st_gid and st_gid != 0:
+            return st_gid
+    except Exception:
+        pass
+    return None
+
+
+def _apply_restricted_perms() -> None:
+    """Restricts /var/run/sentinel (0750), .agent_token (0640), and agent.sock (0660)."""
+    target_gid = _resolve_socket_gid()
+    try:
+        os.chmod(str(SOCKET_DIR), 0o750)
+        if target_gid is not None and hasattr(os, "chown"):
+            os.chown(str(SOCKET_DIR), 0, target_gid)
+    except Exception as e:
+        logging.warning(f"Could not adjust socket dir permissions: {e}")
+
+    if TOKEN_PATH.exists():
+        try:
+            os.chmod(str(TOKEN_PATH), 0o640)
+            if target_gid is not None and hasattr(os, "chown"):
+                os.chown(str(TOKEN_PATH), 0, target_gid)
+        except Exception as e:
+            logging.warning(f"Could not adjust token file permissions: {e}")
+
+    if SOCKET_PATH.exists():
+        try:
+            os.chmod(str(SOCKET_PATH), 0o660)
+            if target_gid is not None and hasattr(os, "chown"):
+                os.chown(str(SOCKET_PATH), 0, target_gid)
+        except Exception as e:
+            logging.warning(f"Could not adjust socket file permissions: {e}")
+
+
+def get_agent_token() -> str:
+    """Returns the shared HostAgent IPC authentication token."""
+    env_tok = os.environ.get("SENTINEL_AGENT_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    if TOKEN_PATH.exists():
+        try:
+            return TOKEN_PATH.read_text(encoding="utf-8").strip()
+        except Exception:
+            pass
+    return ""
+
+
+def ensure_agent_token() -> str:
+    """Ensures a persistent random shared secret exists for HostAgent socket clients."""
+    existing = get_agent_token()
+    if existing:
+        _apply_restricted_perms()
+        return existing
+    token = secrets.token_hex(32)
+    try:
+        SOCKET_DIR.mkdir(parents=True, exist_ok=True)
+        TOKEN_PATH.write_text(token + "\n", encoding="utf-8")
+        _apply_restricted_perms()
+    except Exception as e:
+        logging.warning(f"Failed to persist HostAgent token file: {e}")
+    return token
 
 def _resolve_bin_dir() -> str:
     """Find the valid bin directory for sentinel-core."""
@@ -75,6 +160,17 @@ def handle_client(conn):
                     continue
                 try:
                     request = json.loads(line)
+                    if not isinstance(request, dict):
+                        conn.sendall(json.dumps({"success": False, "msg": "Invalid request payload"}).encode("utf-8") + b"\n")
+                        continue
+
+                    expected_token = get_agent_token()
+                    provided_token = str(request.get("auth_token") or "")
+                    if not expected_token or not hmac.compare_digest(provided_token, expected_token):
+                        logging.warning("Rejected unauthorized HostAgent Unix socket request")
+                        conn.sendall(json.dumps({"success": False, "msg": "Unauthorized"}).encode("utf-8") + b"\n")
+                        continue
+
                     action = request.get("action")
                     logging.info(f"Received request for action: {action}")
                     
@@ -262,24 +358,19 @@ def main():
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
-    # Ensure socket directory exists
+    # Ensure socket directory exists and initialize shared auth token
     SOCKET_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_agent_token()
     cleanup_socket()
 
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         server.bind(str(SOCKET_PATH))
         server.listen(5)
-        
-        # Set permissions so container processes (including unprivileged appuser) can access the socket
-        try:
-            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
-            os.chmod(str(SOCKET_DIR), 0o755)
-            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
-            os.chmod(str(SOCKET_PATH), 0o666)
-            logging.info("Socket permissions set to 0666 (accessible by unprivileged container appuser)")
-        except Exception as e:
-            logging.warning(f"Could not adjust socket permissions: {e}")
+
+        # Restrict permissions so only root and panel group/user can access dir, token, and socket
+        _apply_restricted_perms()
+        logging.info("Restricted socket permissions applied (dir=0750, token=0640, sock=0660)")
 
         logging.info(f"UNIX socket listener started at {SOCKET_PATH}")
         

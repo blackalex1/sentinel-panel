@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Request
+from typing import Optional
+
+from fastapi import APIRouter, Request, Response
 
 from backend.config import settings
 from backend.database import get_setting, set_setting
@@ -31,6 +33,8 @@ async def get_settings_api(request: Request):
             for ib in session.query(Inbound).filter(Inbound.enable == 1, Inbound.protocol == "hysteria2").all()
         )
 
+        from backend.auth import list_decoy_templates
+
         return {
             "success": True,
             "api_token": "••••••••" if settings.API_TOKEN else "",
@@ -39,6 +43,7 @@ async def get_settings_api(request: Request):
             "totp_enabled": totp_enabled,
             "decoy_type": get_setting("decoy_type", "none"),
             "decoy_value": get_setting("decoy_value", "company_landing"),
+            "decoy_templates": list_decoy_templates(),
             "ssl_domain": get_setting("ssl_domain", ""),
             "ssl_email": get_setting("ssl_email", ""),
             "language": get_setting("language", "ru"),
@@ -79,13 +84,14 @@ async def get_settings_api(request: Request):
             "dns_strategy": get_setting("dns_strategy", "ipv4_only"),
             "dns_custom_servers": get_setting("dns_custom_servers", ""),
             "update_channel": "beta" if str(get_setting("update_channel", "stable")).strip().lower() == "beta" else "stable",
+            "ui_theme": get_setting("ui_theme", "default"),
             "use_custom_xray_config": get_setting("use_custom_xray_config", "false"),
             "use_custom_singbox_config": get_setting("use_custom_singbox_config", "false"),
             "use_custom_hysteria_config": "true" if has_custom_hysteria else "false"
         }
 
 @router.post("/api/settings/update")
-async def update_settings_api(request: Request):
+async def update_settings_api(request: Request, response: Response):
     import backend.routes.system as system_facade
     if not system_facade.check_auth(request):
         return system_facade.decoy_response()
@@ -165,21 +171,55 @@ async def update_settings_api(request: Request):
                 set_setting("telegram_2fa_enabled", "true" if data.get("telegram_2fa_enabled") in (True, "true") else "false")
             
         # 3. Decoy Site Card
+        from urllib.parse import urlparse
+        from backend.auth import (
+            is_valid_decoy_template_name,
+            list_decoy_templates,
+            resolve_static_decoy_template_path,
+        )
+
         decoy_updated = False
+        pending_decoy_type = None
         if "decoy_type" in data:
             decoy_type = data.get("decoy_type")
             if decoy_type not in ("none", "static", "proxy", "redirect", "drop"):
                 return {"success": False, "msg": t("settings_decoy_type_invalid", lang=lang, category="backend")}
-            set_setting("decoy_type", decoy_type)
-            decoy_updated = True
-            
+            pending_decoy_type = decoy_type
+
+        effective_decoy_type = pending_decoy_type if pending_decoy_type is not None else get_setting("decoy_type", "none")
+        pending_decoy_value = None
         if "decoy_value" in data:
-            decoy_type = data.get("decoy_type", get_setting("decoy_type", "none"))
-            decoy_value = data.get("decoy_value")
-            if decoy_type in ("proxy", "redirect") and not decoy_value.startswith("http"):
-                return {"success": False, "msg": t("settings_decoy_url_required", lang=lang, category="backend")}
-            set_setting("decoy_value", decoy_value)
+            decoy_value = str(data.get("decoy_value") or "").strip()
+            if effective_decoy_type in ("proxy", "redirect"):
+                parsed = urlparse(decoy_value)
+                has_unsafe_chars = any(ch.isspace() or ord(ch) < 32 for ch in decoy_value)
+                if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or has_unsafe_chars:
+                    return {"success": False, "msg": t("settings_decoy_url_required", lang=lang, category="backend")}
+            elif effective_decoy_type == "static":
+                available_templates = list_decoy_templates()
+                if not decoy_value:
+                    if available_templates:
+                        decoy_value = available_templates[0]
+                    elif resolve_static_decoy_template_path("company_landing") is not None:
+                        decoy_value = "company_landing"
+                    else:
+                        return {"success": False, "msg": t("settings_decoy_template_invalid", lang=lang, category="backend")}
+                elif not is_valid_decoy_template_name(decoy_value) or resolve_static_decoy_template_path(decoy_value) is None:
+                    return {"success": False, "msg": t("settings_decoy_template_invalid", lang=lang, category="backend")}
+            pending_decoy_value = decoy_value
+
+        if pending_decoy_type is not None:
+            set_setting("decoy_type", pending_decoy_type)
             decoy_updated = True
+        if pending_decoy_value is not None:
+            set_setting("decoy_value", pending_decoy_value)
+            decoy_updated = True
+        elif decoy_updated and effective_decoy_type == "static":
+            cur_val = get_setting("decoy_value", "company_landing")
+            if not is_valid_decoy_template_name(cur_val) or resolve_static_decoy_template_path(cur_val) is None:
+                available_templates = list_decoy_templates()
+                if available_templates:
+                    set_setting("decoy_value", available_templates[0])
 
         if decoy_updated:
             try:
@@ -340,6 +380,28 @@ async def update_settings_api(request: Request):
                 _invalidate_update_caches()
             except Exception:
                 pass
+
+        if "language" in data:
+            from backend.infra.i18n import get_available_languages
+            from backend.sentinel_core_bridge.routing import set_core_language
+            req_lang = str(data.get("language", "ru") or "ru").strip().lower()
+            valid_langs = {item["code"] for item in get_available_languages()}
+            if not valid_langs or req_lang in valid_langs:
+                set_setting("language", req_lang)
+                lang = req_lang
+                set_core_language(req_lang)
+
+        if "ui_theme" in data:
+            from backend.infra.themes import resolve_theme_id, is_valid_theme_id
+            raw_theme = str(data.get("ui_theme", "default")).strip()
+            if raw_theme != "default" and not is_valid_theme_id(raw_theme):
+                return {"success": False, "msg": t("settings_theme_invalid_id", lang=get_lang(request), category="backend")}
+            resolved_theme = resolve_theme_id(raw_theme)
+            if raw_theme != "default" and resolved_theme != raw_theme:
+                return {"success": False, "msg": t("settings_theme_not_found", lang=get_lang(request), category="backend", theme=raw_theme)}
+            set_setting("ui_theme", resolved_theme)
+            # Clear temporary ?theme= preview cookie so persisted DB theme takes effect on reload.
+            response.delete_cookie("sentinel_ui_theme", path="/")
             
         return {
             "success": True,
@@ -348,6 +410,20 @@ async def update_settings_api(request: Request):
         }
     except Exception as e:
         return {"success": False, "msg": t("settings_save_error", lang=lang, category="backend", error=str(e))}
+
+@router.get("/api/settings/decoy-templates")
+async def get_decoy_templates_api(request: Request):
+    """Returns discovered local decoy HTML templates from frontend/decoy/."""
+    import backend.routes.system as system_facade
+    if not system_facade.check_auth(request):
+        return system_facade.decoy_response()
+
+    from backend.auth import list_decoy_templates
+    return {
+        "success": True,
+        "templates": list_decoy_templates(),
+        "selected": get_setting("decoy_value", "company_landing"),
+    }
 
 @router.get("/api/locales")
 async def get_locales_list_api(request: Request):
@@ -360,18 +436,27 @@ async def get_locales_list_api(request: Request):
     }
 
 @router.get("/api/locales/{lang}")
-async def get_locale_dict_api(request: Request, lang: str):
+async def get_locale_dict_api(request: Request, lang: str, theme: Optional[str] = None):
     # Public endpoint — only returns frontend UI translation strings.
     # No sensitive data; accessible before login so the login page renders correctly.
     from backend.infra.i18n import _translations
+    from backend.infra.themes import merge_theme_locale
+
     lang_lower = lang.lower()
     lang_data = _translations.get(lang_lower)
+    exact_lang_available = lang_data is not None
 
     # Fallback to English if requested is not found, then Russian
     if not lang_data:
         lang_data = _translations.get("en", _translations.get("ru", {}))
 
-    frontend_translations = lang_data.get("frontend", {})
+    requested_theme = theme or request.cookies.get("sentinel_ui_theme")
+    frontend_translations = merge_theme_locale(
+        lang_data.get("frontend", {}),
+        requested_theme,
+        lang_lower,
+        exact_lang_available=exact_lang_available,
+    )
     return {
         "success": True,
         "obj": frontend_translations

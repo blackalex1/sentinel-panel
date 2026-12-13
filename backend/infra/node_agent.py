@@ -143,7 +143,8 @@ async def send_report_to_master(action: str, client_email: str,
         "action": action,
         "client_email": client_email,
         "tunnel_email": tunnel_email,
-        "details": details
+        "details": details,
+        "timestamp": int(time.time()),
     }
     
     # Sign the payload

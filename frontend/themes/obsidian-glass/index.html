@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sentinel Control Panel — Obsidian Glass</title>
+    <link href="img/logo.svg" rel="icon" type="image/svg+xml" />
+    <link href="libs/outfit/outfit.css" rel="stylesheet" />
+    <link href="libs/font-awesome/css/all.min.css" rel="stylesheet" />
+    <link href="themes/obsidian-glass/css/theme.css?v=og_7" rel="stylesheet" />
+    <script defer src="libs/chart.js"></script>
+    <script defer src="libs/qrcode.min.js"></script>
+    <script defer src="libs/telegram-web-app.js"></script>
+</head>
+<body data-ui="app.modalHost" data-ui-kind="container">
+    <!-- Startup / Transition Loading Overlay -->
+    <div id="loading-overlay" class="overlay active" data-ui="loading.overlay" data-ui-kind="overlay">
+        <div class="glass-card loading-card">
+            <div class="spinner" aria-hidden="true"></div>
+            <h2 id="loading-text" data-ui="loading.title" data-i18n="loading_text" data-ui-kind="text">Инициализация панели...</h2>
+            <p id="loading-subtext" data-ui="loading.subtitle" data-i18n="loading_subtext" data-ui-kind="text">Синхронизация с ядрами маршрутизации</p>
+        </div>
+    </div>
+
+    <!-- Authentication Overlay -->
+    <div id="login-overlay" class="overlay" data-ui="login.overlay" data-ui-kind="overlay">
+        <div class="glass-card login-card">
+            <div class="brand">
+                <img src="img/logo.svg" alt="Sentinel Logo" class="brand-logo" />
+                <h2 data-i18n="login_title">Sentinel Control Panel</h2>
+            </div>
+
+            <form id="login-form" data-ui="login.form" data-ui-kind="form" autocomplete="on">
+                <div id="login-credentials-group" data-ui="login.credentialsGroup" data-ui-kind="container">
+                    <div class="input-group">
+                        <label for="username" data-i18n="username_label">Имя администратора</label>
+                        <input
+                            id="username"
+                            name="username"
+                            type="text"
+                            class="glass-input"
+                            data-ui="login.username"
+                            data-ui-kind="field"
+                            data-ui-control="text"
+                            autocomplete="username"
+                            required
+                        />
+                    </div>
+                    <div class="input-group">
+                        <label for="password" data-i18n="password_label">Пароль</label>
+                        <input
+                            id="password"
+                            name="password"
+                            type="password"
+                            class="glass-input"
+                            data-ui="login.password"
+                            data-ui-kind="field"
+                            data-ui-control="password"
+                            autocomplete="current-password"
+                            required
+                        />
+                    </div>
+                </div>
+
+                <div id="login-2fa-group" data-ui="login.twoFaGroup" data-ui-kind="container" style="display: none;">
+                    <div id="login-totp-group" class="input-group" data-ui="login.totpGroup" data-ui-kind="container">
+                        <label for="login-totp-code" data-i18n="totp_code_label">Код из аутентификатора</label>
+                        <input
+                            id="login-totp-code"
+                            type="text"
+                            inputmode="numeric"
+                            pattern="[0-9]*"
+                            maxlength="6"
+                            class="glass-input mono"
+                            data-ui="login.totpCode"
+                            data-ui-kind="field"
+                            data-ui-control="text"
+                            placeholder="000000"
+                            autocomplete="one-time-code"
+                        />
+                    </div>
+
+                    <div id="login-2fa-divider" data-ui="login.twoFaDivider" data-ui-kind="container" style="text-align: center; margin: 10px 0; color: var(--text-subtle); font-size: 11px;">
+                        <span data-i18n="or_divider">или</span>
+                    </div>
+
+                    <div id="login-tg-2fa-message" data-ui="login.tgTwoFaMessage" data-ui-kind="container" class="badge warning-badge" style="display: none; width: 100%; justify-content: center; margin-bottom: 12px; padding: 8px 10px;">
+                        <i class="fa-brands fa-telegram"></i>
+                        <span data-i18n="tg_2fa_waiting">Ожидание подтверждения в Telegram...</span>
+                    </div>
+
+                    <button
+                        type="button"
+                        id="btn-login-2fa-back"
+                        class="btn secondary-btn w-100"
+                        data-ui="login.backBtn"
+                        data-ui-kind="action"
+                        data-ui-variant="secondary"
+                        style="margin-bottom: 10px;"
+                     data-ui-size="block">
+                        <i class="fa-solid fa-arrow-left"></i>
+                        <span data-i18n="back_btn">Назад</span>
+                    </button>
+                </div>
+
+                <button
+                    type="submit"
+                    id="btn-login-submit"
+                    class="btn primary-btn w-100"
+                    data-ui="login.submitBtn"
+                    data-ui-kind="action"
+                    data-ui-variant="primary"
+                 data-ui-size="block">
+                    <span data-i18n="login_btn">Войти</span>
+                </button>
+            </form>
+
+            <p id="login-error" class="error-msg" data-ui="login.errorText" data-ui-kind="text"></p>
+        </div>
+    </div>
+
+    <!-- Main Obsidian Glass Shell -->
+    <div id="app-container" class="app-shell app-layout" data-ui="app.container" data-ui-kind="container">
+        <aside class="app-sidebar sidebar" data-ui="app.sidebar" data-ui-kind="container">
+            <div class="sidebar-brand">
+                <img src="img/logo.svg" alt="Sentinel Logo" class="logo" />
+                <span class="brand-title-animated">Sentinel Control Panel</span>
+            </div>
+
+            <nav class="sidebar-nav" aria-label="Primary Navigation">
+                <div class="nav-section-label">Control</div>
+                <button
+                    type="button"
+                    class="nav-item active"
+                    data-tab="dashboard"
+                    data-ui="nav.dashboardBtn"
+                    data-ui-kind="action"
+                    data-ui-variant="nav"
+                    data-state="active"
+                 data-ui-size="md">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <rect x="3" y="3" width="7" height="7" rx="1"/>
+                        <rect x="14" y="3" width="7" height="7" rx="1"/>
+                        <rect x="3" y="14" width="7" height="7" rx="1"/>
+                        <rect x="14" y="14" width="7" height="7" rx="1"/>
+                    </svg>
+                    <span data-i18n="nav_dashboard">Дашборд</span>
+                </button>
+
+                <button
+                    type="button"
+                    class="nav-item"
+                    data-tab="inbounds"
+                    data-ui="nav.inboundsBtn"
+                    data-ui-kind="action"
+                    data-ui-variant="nav"
+                 data-ui-size="md">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M4 12h16M15 7l5 5-5 5M4 5v14"/>
+                    </svg>
+                    <span data-i18n="nav_inbounds">Подключения</span>
+                </button>
+
+                <div class="nav-section-label">Engines</div>
+                <button
+                    type="button"
+                    class="nav-item"
+                    data-tab="xray"
+                    data-ui="nav.xrayBtn"
+                    data-ui-kind="action"
+                    data-ui-variant="nav"
+                 data-ui-size="md">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="#06b6d4" aria-hidden="true">
+                        <path d="M 11,1 C 9.5,7 7,9.5 1,11 L 11,11 Z M 13,1 L 13,11 L 23,11 C 17,9.5 14.5,7 13,1 Z M 13,23 C 14.5,17 17,14.5 23,13 L 13,13 Z M 11,23 L 11,13 L 1,13 C 7,14.5 9.5,17 11,23 Z"></path>
+                    </svg>
+                    <span data-i18n="nav_xray">Xray Core</span>
+                </button>
+
+                <button
+                    type="button"
+                    class="nav-item"
+                    data-tab="hysteria"
+                    data-ui="nav.hysteriaBtn"
+                    data-ui-kind="action"
+                    data-ui-variant="nav"
+                 data-ui-size="md">
+                    <svg width="16" height="12" viewBox="0 0 442.19 323.31" aria-hidden="true">
+                        <polygon fill="#10b981" points="72.8 140.45 60.1 285.55 102.51 285.55 111.5 182.86 111.54 182.86 115.21 140.45 72.8 140.45"></polygon>
+                        <polygon fill="#10b981" points="124.16 37.75 81.76 37.75 76.19 101.36 118.59 101.36 124.16 37.75"></polygon>
+                        <polygon fill="#10b981" points="318.36 285.56 360.44 285.56 366.01 221.95 323.9 221.95 318.36 285.56"></polygon>
+                        <polygon fill="#10b981" points="382.09 37.76 340 37.76 329.16 161.66 221.09 161.66 206.95 323.31 292.78 201.84 438.67 201.84 442.19 161.66 371.25 161.66 382.09 37.76"></polygon>
+                        <polygon fill="#ffbc00" points="149.41 121.47 3.52 121.47 0 161.66 221.09 161.66 235.23 0 149.41 121.47"></polygon>
+                    </svg>
+                    <span data-i18n="nav_hysteria">Hysteria 2</span>
+                </button>
+
+                <button
+                    type="button"
+                    class="nav-item"
+                    data-tab="singbox"
+                    data-ui="nav.singboxBtn"
+                    data-ui-kind="action"
+                    data-ui-variant="nav"
+                 data-ui-size="md">
+                    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 2.5 C12.6 2.5 13.2 2.8 13.8 3.1 L20.5 6.5 C21.4 7.0 21.6 7.8 21.2 8.5 L12 13.2 L2.8 8.5 C2.4 7.8 2.6 7.0 3.5 6.5 L10.2 3.1 C10.8 2.8 11.4 2.5 12 2.5 Z" fill="#f59e0b"></path>
+                        <path d="M2.8 8.5 L12 13.2 V20.5 C12 21.3 11.3 21.9 10.5 21.5 L3.8 18.2 C2.9 17.7 2.4 16.8 2.4 15.8 V9.5 C2.4 8.9 2.5 8.6 2.8 8.5 Z" fill="#d97706"></path>
+                        <path d="M12 13.2 L21.2 8.5 C21.5 8.6 21.6 8.9 21.6 9.5 V15.8 C21.6 16.8 21.1 17.7 20.2 18.2 L13.5 21.5 C12.7 21.9 12 21.3 12 20.5 V13.2 Z" fill="#b45309"></path>
+                        <path d="M6.5 4.7 L9.8 3.0 C10.2 3.2 10.6 3.4 11.0 3.6 L18.5 10.2 L15.2 11.8 L6.5 4.7 Z" fill="#fef3c7"></path>
+                        <path d="M18.5 10.2 L18.5 14.5 C18.5 15.2 17.8 15.6 17.2 15.3 L15.2 14.2 V11.8 L18.5 10.2 Z" fill="#fde68a"></path>
+                    </svg>
+                    <span data-i18n="nav_singbox">Sing-box</span>
+                </button>
+
+                <div class="nav-section-label">System</div>
+                <button
+                    type="button"
+                    class="nav-item"
+                    data-tab="routing"
+                    data-ui="nav.routingBtn"
+                    data-ui-kind="action"
+                    data-ui-variant="nav"
+                 data-ui-size="md">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <circle cx="6" cy="6" r="3"/>
+                        <circle cx="18" cy="18" r="3"/>
+                        <path d="M8.5 7.5L15.5 16.5M18 6h-5v5"/>
+                    </svg>
+                    <span data-i18n="nav_routing">Маршрутизация</span>
+                </button>
+
+                <button
+                    type="button"
+                    class="nav-item"
+                    data-tab="settings"
+                    data-ui="nav.settingsBtn"
+                    data-ui-kind="action"
+                    data-ui-variant="nav"
+                 data-ui-size="md">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3"/>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                    </svg>
+                    <span data-i18n="nav_settings">Настройки</span>
+                    <span id="sidebar-settings-update-badge" class="nav-update-badge" data-ui="nav.settingsUpdateBadge" data-ui-kind="state" style="display: none;">!</span>
+                </button>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="user-box">
+                    <div class="user-meta">
+                        <span id="nav-username" class="user-name" data-ui="nav.usernameDisplay" data-ui-kind="text">admin</span>
+                        <span class="user-role">Administrator</span>
+                    </div>
+                    <button
+                        type="button"
+                        id="logout-btn"
+                        class="icon-btn"
+                        data-ui="nav.logoutBtn"
+                        data-ui-kind="action"
+                        data-ui-variant="icon"
+                        data-i18n-title="logout"
+                        title="Выйти"
+                     data-ui-size="md">
+                        <i class="fa-solid fa-arrow-right-from-bracket"></i>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <div class="app-main">
+            <header class="app-topbar top-bar">
+                <div class="topbar-left">
+                    <h1 id="current-tab-title" class="topbar-title" data-ui="topbar.tabTitle" data-ui-kind="text" data-i18n="nav_dashboard">Дашборд</h1>
+                </div>
+
+                <div class="topbar-cores">
+                    <div class="custom-select-wrapper inline-select" style="width: auto; min-width: 76px;">
+                        <select id="lang-select" class="glass-select compact-select" data-ui="topbar.langSelect" data-ui-kind="field" data-ui-control="select" aria-label="Language">
+                            <option value="ru">RU</option>
+                            <option value="en">EN</option>
+                        </select>
+                    </div>
+
+                    <span id="xray-status-badge" class="status-badge" data-ui="topbar.xrayStatusBadge" data-ui-kind="state" data-state="checking">
+                        <span class="status-dot dot"></span>
+                        <span class="status-text">Xray: <span data-i18n="checking">Проверка...</span></span>
+                    </span>
+
+                    <span id="hysteria-status-badge" class="status-badge" data-ui="topbar.hysteriaStatusBadge" data-ui-kind="state" data-state="checking">
+                        <span class="status-dot dot"></span>
+                        <span class="status-text">Hysteria: <span data-i18n="checking">Проверка...</span></span>
+                    </span>
+
+                    <span id="singbox-status-badge" class="status-badge" data-ui="topbar.singboxStatusBadge" data-ui-kind="state" data-state="checking">
+                        <span class="status-dot dot"></span>
+                        <span class="status-text">Sing-box: <span data-i18n="checking">Проверка...</span></span>
+                    </span>
+                </div>
+            </header>
+
+            <main class="app-content content-area" data-ui="app.contentArea" data-ui-kind="container">
+                <!-- Dynamic Component Screens Injected Here via /api/components/bundle -->
+            </main>
+        </div>
+    </div>
+
+    <!-- Global Toast Notification Stack -->
+    <div id="toast-container" class="toast-container" data-ui="shared.toastContainer" data-ui-kind="container"></div>
+
+    <script src="js/app.js?v=fast_load_74" type="module"></script>
+</body>
+</html>

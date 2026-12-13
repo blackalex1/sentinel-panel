@@ -86,6 +86,14 @@ def update_inbound(inbound_id: int, remark: str, port: int, protocol: str, setti
         ib.expiry_time = expiry_time
         return True
 
+def update_inbound_stream_settings(inbound_id: int, stream_settings_dict: dict) -> bool:
+    with _db_conn.db_session() as session:
+        ib = session.query(Inbound).filter_by(id=inbound_id).first()
+        if not ib:
+            return False
+        ib.stream_settings = json.dumps(stream_settings_dict or {})
+        return True
+
 def delete_inbound(inbound_id: int):
     with _db_conn.db_session() as session:
         ib = session.query(Inbound).filter_by(id=inbound_id).first()

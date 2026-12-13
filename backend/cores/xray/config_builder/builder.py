@@ -18,16 +18,17 @@ def get_xray_db_readers() -> dict | None:
 
 def generate_xray_config_json() -> dict:
     """Generates Xray server configuration JSON via sentinel-core compiler."""
-    try:
-        res = compile_node_server_config("xray", db_readers=get_xray_db_readers())
-        if isinstance(res, dict):
-            if "config" in res:
-                cfg = res["config"]
-                if isinstance(cfg, str):
-                    return json.loads(cfg)
-                elif isinstance(cfg, dict):
-                    return cfg
-            return res
-    except Exception as e:
-        logging.error(f"Error compiling xray config via sentinel-core: {e}")
-    return {}
+    res = compile_node_server_config("xray", db_readers=get_xray_db_readers())
+    if isinstance(res, dict):
+        if res.get("error"):
+            err_msg = str(res["error"])
+            logging.error(f"Xray config compilation error: {err_msg}")
+            raise ValueError(err_msg)
+        if "config" in res:
+            cfg = res["config"]
+            if isinstance(cfg, str):
+                return json.loads(cfg)
+            if isinstance(cfg, dict):
+                return cfg
+        return res
+    raise ValueError("Failed to compile xray config via sentinel-core: empty compiler response")

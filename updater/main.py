@@ -26,6 +26,7 @@ if __package__ is None or __package__ == "":
         log_info,
         log_success,
         log_warn,
+        ut,
     )
     from updater.core.git import GitManager
     from updater.detector import detect_target, prompt_target_selection
@@ -46,6 +47,7 @@ else:
         log_info,
         log_success,
         log_warn,
+        ut,
     )
     from .core.git import GitManager
     from .detector import detect_target, prompt_target_selection
@@ -169,8 +171,8 @@ def main() -> int:
     # Determine what to update
     target = determine_target(args.target, project_dir)
 
-    target_label = "PROXMOX SENTINEL BOT" if target in (TargetType.BOT, TargetType.CONTROLLER) else ("SENTINEL PANEL" if target == TargetType.PANEL else "ВСЕ ПРОЕКТЫ (ALL)")
-    log_info(f"Выбранная цель обновления: {BOLD}{target_label}{RESET} (Директория: {project_dir})")
+    target_label = "PROXMOX SENTINEL BOT" if target in (TargetType.BOT, TargetType.CONTROLLER) else ("SENTINEL PANEL" if target == TargetType.PANEL else ut("target_all"))
+    log_info(f"{ut('selected_target_prefix')} {BOLD}{target_label}{RESET} ({ut('directory_label')} {project_dir})")
 
     # 1. Update Proxmox Sentinel Bot
     if target in (TargetType.BOT, TargetType.CONTROLLER):
@@ -218,7 +220,7 @@ def main() -> int:
 
     # 3. Update Both (All)
     elif target == TargetType.ALL:
-        log_banner("🔄 МАССОВОЕ ОБНОВЛЕНИЕ (CONTROLLER + PANEL)", "Последовательное обновление всех сервисов")
+        log_banner(ut("mass_update_banner_title"), ut("mass_update_banner_sub"))
 
         controller_dir = project_dir
         if not os.path.isdir(os.path.join(controller_dir, "bot")):
@@ -267,7 +269,7 @@ def main() -> int:
         p_code = p_runner.run()
 
         if c_code == 0 and p_code == 0:
-            log_banner("🎉 ВСЕ СЕРВИСЫ SENTINEL УСПЕШНО ОБНОВЛЕНЫ!", "Контроллер и Панель готовы к работе")
+            log_banner(ut("all_updated_banner_title"), ut("all_updated_banner_sub"))
             return 0
         return max(c_code, p_code)
 

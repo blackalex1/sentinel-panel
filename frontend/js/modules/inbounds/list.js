@@ -1,17 +1,41 @@
 import { apiFetch } from "../../api.js";
-import { showToast, formatBytes, showConfirmDialog } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { showToast, formatBytes, showConfirmDialog, escapeHtml } from "../../ui.js";
+import { t, tHtml } from "../../i18n.js";
+import { ui } from "../../../facade/index.js";
 
 let currentInbounds = [];
+const boundListContainers = new WeakSet();
+
+function ensureInboundsDelegation() {
+    const container = ui.el("inbounds.list");
+    if (!container || boundListContainers.has(container)) return;
+    boundListContainers.add(container);
+
+    ui.delegate("inbounds.list", '[data-action="toggle-inbound"]', "change", (_e, target) => {
+        const id = Number(target.getAttribute("data-id"));
+        if (!Number.isNaN(id)) toggleInbound(id, target.checked);
+    });
+    ui.delegate("inbounds.list", '[data-action="open-clients"]', "click", (_e, target) => {
+        const id = Number(target.getAttribute("data-id"));
+        if (!Number.isNaN(id) && window.openClientsModal) window.openClientsModal(id);
+    });
+    ui.delegate("inbounds.list", '[data-action="edit-inbound"]', "click", (_e, target) => {
+        const id = Number(target.getAttribute("data-id"));
+        if (!Number.isNaN(id) && window.openEditInboundModal) window.openEditInboundModal(id);
+    });
+    ui.delegate("inbounds.list", '[data-action="delete-inbound"]', "click", (_e, target) => {
+        const id = Number(target.getAttribute("data-id"));
+        if (!Number.isNaN(id)) deleteInbound(id);
+    });
+}
 
 export function renderInboundsList() {
-    const container = document.getElementById("inbounds-list");
+    const container = ui.el("inbounds.list");
     if (!container) return;
-    container.innerHTML = "";
-    
-    const sortElem = document.getElementById("inbounds-sort");
-    const sortVal = sortElem ? sortElem.value : "id_asc";
-    
+    ensureInboundsDelegation();
+
+    const sortVal = String(ui.getValue("inbounds.sortSelect") || "id_asc");
+
     const sorted = [...currentInbounds].sort((a, b) => {
         switch (sortVal) {
             case "remark_asc":
@@ -31,22 +55,15 @@ export function renderInboundsList() {
                 return (a.id || 0) - (b.id || 0);
         }
     });
-    
-    const searchElem = document.getElementById("inbounds-search");
-    const term = searchElem ? searchElem.value.toLowerCase().trim() : "";
-    
-    sorted.forEach(ib => {
+
+    const term = String(ui.getValue("inbounds.searchInput") || "").toLowerCase().trim();
+
+    ui.renderList("inbounds.list", sorted, (ib, _idx, tplRoot) => {
         const settings = JSON.parse(ib.settings || "{}");
         const clientsCount = settings.clients ? settings.clients.length : 0;
-        
-        const card = document.createElement("div");
-        card.className = "glass-card inbound-card";
-        
         const text = `${ib.remark} ${ib.protocol} ${ib.port} ${ib.core}`.toLowerCase();
-        if (term && !text.includes(term)) {
-            card.style.display = "none";
-        }
-        
+        const isMatch = !term || text.includes(term);
+
         const protoLower = (ib.protocol || "").toLowerCase();
         let protoStyle = "background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);";
         if (protoLower === "vless") {
@@ -61,34 +78,100 @@ export function renderInboundsList() {
             protoStyle = "background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);";
         }
 
-        const coreName = ib.core || (protoLower === 'hysteria2' ? 'hysteria' : 'xray');
+    const SINGBOX_DEFAULT_PROTOCOLS = new Set([
+    "tuic",
+    "shadowtls",
+    "anytls",
+    "mixed",
+    "naive",
+    "direct",
+    "redirect",
+    "tproxy",
+    "hysteria1",
+]);
+
+function resolveInboundCore(ib) {
+    if (ib && ib.core) return ib.core;
+    const p = String((ib && ib.protocol) || "").toLowerCase();
+    if (p === "hysteria2") return "hysteria";
+    if (SINGBOX_DEFAULT_PROTOCOLS.has(p)) return "singbox";
+    return "xray";
+}
+
+    const coreName = resolveInboundCore({ core: ib.core, protocol: protoLower });
+
+        if (tplRoot) {
+            ui.fillTemplate(tplRoot, {
+                text: {
+                    remark: ib.remark,
+                    protocol: ib.protocol,
+                    core: coreName,
+                    port: ib.port,
+                    clientsCount: `${clientsCount} ${t("inbound_clients_count_label", "клиентов")}`,
+                    up: formatBytes(ib.up),
+                    down: formatBytes(ib.down),
+                },
+                values: {
+                    "toggle-inbound": Boolean(ib.enable),
+                },
+                attrs: {
+                    "toggle-inbound": { "data-id": ib.id },
+                    "open-clients": { "data-id": ib.id },
+                    "edit-inbound": { "data-id": ib.id },
+                    "delete-inbound": { "data-id": ib.id },
+                },
+                states: {
+                    protocol: protoLower,
+                    status: ib.enable ? "enabled" : "disabled",
+                },
+            });
+            const rootNode = tplRoot.firstElementChild || tplRoot;
+            if (rootNode && rootNode.style && !isMatch) {
+                rootNode.style.display = "none";
+                if (typeof rootNode.setAttribute === "function") rootNode.setAttribute("data-visible", "false");
+            }
+            return tplRoot;
+        }
+
+        const card = document.createElement("div");
+        card.className = "glass-card inbound-card";
+        card.setAttribute("data-inbound-id", String(ib.id));
+        if (!isMatch) {
+            card.style.display = "none";
+            card.setAttribute("data-visible", "false");
+        }
+
+        const safeRemark = escapeHtml(ib.remark);
+        const safeProto = escapeHtml(ib.protocol);
+        const safeCore = escapeHtml(coreName);
+        const safePort = escapeHtml(ib.port);
 
         card.innerHTML = `
             <div class="inbound-header" style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px;">
                 <div class="inbound-title-wrap">
-                    <h4 style="margin: 0 0 8px 0; font-size: 17px; font-weight: 700; color: var(--text-primary); line-height: 1.3;">${ib.remark}</h4>
+                    <h4 style="margin: 0 0 8px 0; font-size: 17px; font-weight: 700; color: var(--text-primary); line-height: 1.3;">${safeRemark}</h4>
                     <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                        <span class="inbound-proto-badge" style="${protoStyle} font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; text-transform: uppercase;">${ib.protocol}</span>
-                        <span class="inbound-proto-badge" style="background: rgba(255, 255, 255, 0.05); color: var(--text-secondary); border: 1px solid rgba(255, 255, 255, 0.1); font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 6px;">${coreName}</span>
+                        <span class="inbound-proto-badge" data-proto="${escapeHtml(protoLower)}" style="${protoStyle} font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; text-transform: uppercase;">${safeProto}</span>
+                        <span class="inbound-proto-badge" style="background: rgba(255, 255, 255, 0.05); color: var(--text-secondary); border: 1px solid rgba(255, 255, 255, 0.1); font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 6px;">${safeCore}</span>
                     </div>
                 </div>
                 <label class="switch-toggle">
-                    <input type="checkbox" ${ib.enable ? 'checked' : ''} onchange="toggleInbound(${ib.id}, this.checked)">
+                    <input type="checkbox" ${ib.enable ? 'checked' : ''} data-action="toggle-inbound" data-id="${ib.id}">
                     <span class="switch-slider"></span>
                 </label>
             </div>
             
             <div class="inbound-details" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; font-size: 13px; background: rgba(255, 255, 255, 0.015); padding: 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.03);">
                 <div class="inbound-detail-row" style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="color: var(--text-secondary); font-size: 12px; display: flex; align-items: center; gap: 6px;"><i class="fa-solid fa-plug" style="color: var(--accent-cyan); font-size: 11px;"></i> ${t("inbound_port", "Порт")}:</span>
-                    <span class="val" style="font-family: monospace; font-size: 13px; font-weight: 700; color: var(--accent-cyan); background: rgba(6, 182, 212, 0.1); padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(6, 182, 212, 0.2);">${ib.port}</span>
+                    <span style="color: var(--text-secondary); font-size: 12px; display: flex; align-items: center; gap: 6px;"><i class="fa-solid fa-plug" style="color: var(--accent-cyan); font-size: 11px;"></i> ${tHtml("inbound_port", "Порт")}:</span>
+                    <span class="val" style="font-family: monospace; font-size: 13px; font-weight: 700; color: var(--accent-cyan); background: rgba(6, 182, 212, 0.1); padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(6, 182, 212, 0.2);">${safePort}</span>
                 </div>
                 <div class="inbound-detail-row" style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="color: var(--text-secondary); font-size: 12px; display: flex; align-items: center; gap: 6px;"><i class="fa-solid fa-users" style="color: var(--accent-purple); font-size: 11px;"></i> ${t("inbound_users", "Пользователи")}:</span>
-                    <span class="val" style="font-weight: 700; color: var(--text-primary); cursor: pointer;" onclick="openClientsModal(${ib.id})">${clientsCount} ${t("inbound_clients_count_label", "клиентов")}</span>
+                    <span style="color: var(--text-secondary); font-size: 12px; display: flex; align-items: center; gap: 6px;"><i class="fa-solid fa-users" style="color: var(--accent-purple); font-size: 11px;"></i> ${tHtml("inbound_users", "Пользователи")}:</span>
+                    <span class="val" style="font-weight: 700; color: var(--text-primary); cursor: pointer;" data-action="open-clients" data-id="${ib.id}">${clientsCount} ${tHtml("inbound_clients_count_label", "клиентов")}</span>
                 </div>
                 <div class="inbound-detail-row" style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="color: var(--text-secondary); font-size: 12px; display: flex; align-items: center; gap: 6px;"><i class="fa-solid fa-chart-line" style="color: var(--accent-green); font-size: 11px;"></i> ${t("inbound_traffic", "Расход трафика")}:</span>
+                    <span style="color: var(--text-secondary); font-size: 12px; display: flex; align-items: center; gap: 6px;"><i class="fa-solid fa-chart-line" style="color: var(--accent-green); font-size: 11px;"></i> ${tHtml("inbound_traffic", "Расход трафика")}:</span>
                     <span class="val" style="font-size: 12px; font-weight: 600;">
                         <span style="color: var(--accent-purple);"><i class="fa-solid fa-arrow-up" style="font-size: 10px;"></i> ${formatBytes(ib.up)}</span>
                         <span style="color: var(--text-muted); margin: 0 3px;">/</span>
@@ -98,14 +181,13 @@ export function renderInboundsList() {
             </div>
             
             <div class="inbound-footer" style="display: flex; gap: 8px; margin-top: auto;">
-                <button class="btn secondary-btn" style="flex: 1; padding: 8px 12px; font-size: 12px; border-radius: 8px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px;" onclick="openClientsModal(${ib.id})"><i class="fa-solid fa-users"></i> ${t("inbound_btn_clients", "Клиенты")}</button>
-                <button class="table-action-btn edit-btn" style="width: 36px; height: 36px; border-radius: 8px; font-size: 13px; display: inline-flex; align-items: center; justify-content: center;" onclick="openEditInboundModal(${ib.id})" title="${t("inbound_btn_edit", "Редактировать")}"><i class="fa-regular fa-pen-to-square"></i></button>
-                <button class="table-action-btn delete-btn" style="width: 36px; height: 36px; border-radius: 8px; font-size: 13px; display: inline-flex; align-items: center; justify-content: center;" onclick="deleteInbound(${ib.id})" title="${t("inbound_btn_delete", "Удалить")}"><i class="fa-regular fa-trash-can"></i></button>
+                <button class="btn secondary-btn" style="flex: 1; padding: 8px 12px; font-size: 12px; border-radius: 8px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px;" data-action="open-clients" data-id="${ib.id}"><i class="fa-solid fa-users"></i> ${tHtml("inbound_btn_clients", "Клиенты")}</button>
+                <button class="table-action-btn edit-btn" style="width: 36px; height: 36px; border-radius: 8px; font-size: 13px; display: inline-flex; align-items: center; justify-content: center;" data-action="edit-inbound" data-id="${ib.id}" title="${tHtml("inbound_btn_edit", "Редактировать")}"><i class="fa-regular fa-pen-to-square"></i></button>
+                <button class="table-action-btn delete-btn" style="width: 36px; height: 36px; border-radius: 8px; font-size: 13px; display: inline-flex; align-items: center; justify-content: center;" data-action="delete-inbound" data-id="${ib.id}" title="${tHtml("inbound_btn_delete", "Удалить")}"><i class="fa-regular fa-trash-can"></i></button>
             </div>
         `;
-        
-        container.appendChild(card);
-    });
+        return card;
+    }, { templateKey: "inbounds.cardTemplate" });
 }
 
 export async function loadInbounds() {
@@ -129,7 +211,7 @@ export async function toggleInbound(id, state) {
             remark: target.remark,
             port: target.port,
             protocol: target.protocol,
-            core: target.core || "xray",
+            core: resolveInboundCore(target),
             settings: JSON.parse(target.settings),
             streamSettings: JSON.parse(target.streamSettings),
             sniffing: JSON.parse(target.sniffing),

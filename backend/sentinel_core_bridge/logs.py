@@ -117,9 +117,14 @@ def find_hysteria_client_email(
     import json
     lines_json = json.dumps(lines)
     try:
-        email = _ffi_call_str("SentinelFindHysteriaClientEmail", lines_json, dst_ip or "", int(dst_port), int(max_age_sec))
-        if email:
-            return email.strip()
+        res = _ffi_call_json("SentinelFindHysteriaClientEmail", lines_json, dst_ip or "", int(dst_port), int(max_age_sec))
+        if isinstance(res, dict) and "raw" not in res:
+            if res.get("error"):
+                logger.debug("FFI find_hysteria_client_email error: %s", res.get("error"))
+                return None
+            if "email" in res:
+                email = str(res.get("email") or "").strip()
+                return email or None
     except Exception as e:
         logger.debug("FFI find_hysteria_client_email error: %s", e)
 
@@ -146,9 +151,13 @@ def find_client_ip_for_email_in_hysteria_log(
     import json
     lines_json = json.dumps(lines)
     try:
-        ip = _ffi_call_str("SentinelFindClientIPForEmail", lines_json, email, int(max_age_sec))
-        if ip:
-            return ip.strip()
+        res = _ffi_call_json("SentinelFindClientIPForEmail", lines_json, email, int(max_age_sec))
+        if isinstance(res, dict):
+            if res.get("error"):
+                logger.debug("FFI find_client_ip_for_email_in_hysteria_log error: %s", res.get("error"))
+                return None
+            ip = str(res.get("ip") or "").strip()
+            return ip or None
         return None
     except Exception as e:
         logger.debug("FFI find_client_ip_for_email_in_hysteria_log error: %s", e)

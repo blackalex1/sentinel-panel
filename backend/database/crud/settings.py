@@ -45,6 +45,13 @@ def set_setting(key: str, value: str):
     with _settings_cache_lock:
         _settings_cache.pop(key, None)
 
+    if key == "language":
+        try:
+            from backend.sentinel_core_bridge.routing import set_core_language
+            set_core_language(str(value))
+        except Exception:
+            pass
+
 
 def invalidate_settings_cache():
     """Полностью сбрасывает кэш настроек (вызывать после массового изменения настроек)."""

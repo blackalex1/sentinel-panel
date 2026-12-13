@@ -6,7 +6,7 @@ import backend.routes.hysteria
 from backend.auth import decoy_response, check_ws_auth
 from backend.config import HYSTERIA_LOG_PATH
 from backend.cores.hysteria import (
-    start_hysteria, stop_hysteria, restart_hysteria, get_hysteria_logs, is_hysteria_running
+    start_hysteria, stop_hysteria, restart_hysteria, get_hysteria_logs, is_hysteria_running, get_last_hysteria_error
 )
 from backend.infra.i18n import t, get_lang
 
@@ -26,15 +26,18 @@ async def hysteria_action(request: Request, payload: dict):
     lang = get_lang(request)
     action = payload.get("action")
     if action == "restart":
-        success = restart_hysteria()
+        success = await asyncio.to_thread(restart_hysteria)
     elif action == "stop":
-        stop_hysteria()
+        await asyncio.to_thread(stop_hysteria)
         success = True
     elif action == "start":
-        success = start_hysteria()
+        success = await asyncio.to_thread(start_hysteria)
     else:
         return {"success": False, "msg": t("invalid_action", lang=lang, category="backend")}
 
+    if not success:
+        err_msg = get_last_hysteria_error() or t("hysteria_restart_failed", lang=lang, category="backend")
+        return {"success": False, "msg": err_msg}
     return {"success": success}
 
 @router.get("/api/hysteria/logs")
@@ -84,21 +87,8 @@ async def hysteria_logs_ws(websocket: WebSocket):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    await websocket.accept()
-    from backend.infra.log_streamer import get_history, subscribe, unsubscribe
-    history = get_history("hysteria")
-    if history:
-        await websocket.send_json({"event": "history", "data": history})
-
-    q = subscribe("hysteria")
-    try:
-        while True:
-            line = await q.get()
-            await websocket.send_json({"event": "line", "data": line})
-    except Exception:
-        pass
-    finally:
-        unsubscribe("hysteria", q)
+    from backend.infra.log_streamer import stream_core_logs_ws
+    await stream_core_logs_ws(websocket, "hysteria")
 
 @router.post("/api/hysteria/logs/clear")
 async def clear_hysteria_logs(request: Request):

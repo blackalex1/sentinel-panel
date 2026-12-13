@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-PANEL_VERSION_FALLBACK = "0.0.11"
+PANEL_VERSION_FALLBACK = "0.0.12-beta"
 
 
 def _resolve_panel_version() -> str:
@@ -53,3 +53,32 @@ def _resolve_panel_version() -> str:
 
 
 PANEL_VERSION: str = _resolve_panel_version()
+
+
+def parse_github_release_download_url(download_url: str, allowed_prefix: str) -> tuple[bool, str]:
+    """Validate an official GitHub release asset URL and extract its version tag."""
+    from urllib.parse import unquote, urlparse
+
+    try:
+        parsed = urlparse(download_url)
+        raw_path = unquote(parsed.path)
+        is_safe = (
+            parsed.scheme == "https"
+            and parsed.netloc.lower() == "github.com"
+            and raw_path.lower().startswith(allowed_prefix.lower())
+        )
+    except Exception:
+        return False, ""
+
+    if not is_safe:
+        return False, ""
+
+    tail = raw_path[len(allowed_prefix):].strip("/")
+    parts = [seg for seg in tail.split("/") if seg]
+    if len(parts) >= 2:
+        tag = "/".join(parts[:-1])
+        if tag.startswith("app/"):
+            tag = tag[4:]
+        if tag:
+            return True, tag
+    return True, ""

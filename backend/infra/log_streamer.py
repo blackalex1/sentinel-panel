@@ -166,3 +166,49 @@ def unsubscribe(core: CoreName, q: asyncio.Queue) -> None:
     """Removes the queue when the SSE / WebSocket client disconnects."""
     with _lock:
         _subscribers[core].discard(q)
+
+
+async def stream_core_logs_ws(websocket, core: CoreName) -> None:
+    """Stream history and live log lines over an accepted WebSocket with immediate disconnect cleanup."""
+    await websocket.accept()
+    history = get_history(core)
+    if history:
+        await websocket.send_json({"event": "history", "data": history})
+
+    q = subscribe(core)
+    recv_task = asyncio.create_task(websocket.receive())
+    q_task = None
+    try:
+        while True:
+            q_task = asyncio.create_task(q.get())
+            done, _ = await asyncio.wait(
+                {q_task, recv_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if recv_task in done:
+                msg = recv_task.result()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                recv_task = asyncio.create_task(websocket.receive())
+            if q_task in done:
+                line = q_task.result()
+                q_task = None
+                await websocket.send_json({"event": "line", "data": line})
+            elif q_task is not None:
+                q_task.cancel()
+                try:
+                    await q_task
+                except asyncio.CancelledError:
+                    pass
+                q_task = None
+    except Exception:
+        pass
+    finally:
+        for pending in (q_task, recv_task):
+            if pending is not None and not pending.done():
+                pending.cancel()
+                try:
+                    await pending
+                except BaseException:
+                    pass
+        unsubscribe(core, q)

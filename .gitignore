@@ -54,7 +54,7 @@ bin/sentinel-core
 bin/sentinel-core.exe
 bin/sentinel-core.dll
 bin/sentinel-core.h
-bin/libsentinel-core.*
+bin/libsentinel-core*
 bin/config.json
 bin/singbox.json
 bin/*.log

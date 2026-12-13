@@ -50,10 +50,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/blackalex1/sentinel-panel/ma
 ```
 
 ### 🐳 Build from Local Repository
-To build and run the panel from local source files:
+To build and run the panel from local source files (initializing `config/.env` first):
 
 ```bash
-git clone https://github.com/blackalex1/sentinel-panel.git && cd sentinel-panel && docker compose up -d --build
+git clone https://github.com/blackalex1/sentinel-panel.git && cd sentinel-panel && mkdir -p config && cp .env.example config/.env && docker compose up -d --build
 ```
 To view the secret path, port, and token generated on initial startup:
 ```bash

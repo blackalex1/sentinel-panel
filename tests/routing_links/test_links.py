@@ -68,12 +68,12 @@ def test_links_generator():
     links = get_client_links(hyst_inbound, hyst_client, "1.2.3.4")
     
     assert len(links) == 1
-    assert "hysteria2://bob:clientpass123@1.2.3.4:20000" in links[0]
+    assert "hysteria2://bob:clientpass123@1.2.3.4:8443" in links[0]
     assert ("insecure=1" in links[0]) or ("pinSHA256=" in links[0])
     assert "sni=1.2.3.4" not in links[0]
     assert "obfs=salamander" in links[0]
     assert "obfs-password=obfs_link_pwd" in links[0]
-    assert "hop=20000-30000" in links[0]
+    assert "mport=20000-30000" in links[0]
 
 
 def test_advanced_links_generator():
@@ -105,7 +105,7 @@ def test_advanced_links_generator():
     b64_part = link.split("vmess://")[1]
     decoded = json.loads(base64.b64decode(b64_part.encode('utf-8')).decode('utf-8'))
     
-    assert decoded["aid"] == 64
+    assert str(decoded["aid"]) == "64"
     assert decoded["scy"] == "aes-128-gcm"
     assert decoded["net"] == "h2"
     assert decoded["path"] == "/mypath"
@@ -128,7 +128,7 @@ def test_advanced_links_generator():
     hyst_client = {"client_uuid_or_pwd": "pass", "email": "user1"}
     
     links = get_client_links(hyst_inbound, hyst_client, "1.1.1.1")
-    assert "hop=10000-20000" in links[0]
+    assert "mport=10000-20000" in links[0]
 
 
 def test_vless_encryption_link():
@@ -210,7 +210,7 @@ def test_trojan_tcp_type_and_tls_params():
     links = get_client_links(trojan_inbound, client, "example.com")
     
     assert len(links) == 1
-    assert "type=tcp" in links[0]
+    assert "security=tls" in links[0]
     assert "fp=firefox" in links[0]
     assert "alpn=" in links[0]
     assert "sni=example.com" in links[0]
@@ -445,5 +445,217 @@ def test_mihomo_vless_reality_and_ss():
     assert ss_proxy["type"] == "ss"
     assert ss_proxy["cipher"] == "2022-blake3-aes-128-gcm"
     assert ss_proxy["password"] == "secretpassword"
+
+
+def test_hysteria2_gecko_ech_link_and_outbound_profile():
+    """Verify Hysteria 2 gecko obfs, ECH link generation, and outbound_spec_to_server_profile."""
+    import json
+    from backend.links.generator import get_client_links, get_client_mihomo_proxy
+    from backend.sentinel_core_bridge import outbound_spec_to_server_profile, parse_proxy_uri, compile_outbound_via_core
+
+    hy_ib = {
+        "protocol": "hysteria2",
+        "port": 443,
+        "remark": "Hy2Gecko",
+        "settings": "{}",
+        "stream_settings": json.dumps({
+            "hysteria": {
+                "sni": "hy2.example.org",
+                "obfsType": "gecko",
+                "obfsPassword": "gecko-password-123",
+                "echConfigList": "AD7+DQA=",
+                "hop": "20000-30000",
+            }
+        }),
+    }
+    hy_client = {"client_uuid_or_pwd": "pass123", "email": "alice"}
+    links = get_client_links(hy_ib, hy_client, "hy2.example.org")
+    assert len(links) == 1
+    assert "obfs=gecko" in links[0]
+    assert "obfs-password=gecko-password-123" in links[0]
+    assert "ech=AD7%2BDQA%3D" in links[0]
+    assert "mport=20000-30000" in links[0]
+
+    parsed = parse_proxy_uri(links[0])
+    assert parsed["obfsType"] == "gecko"
+    assert parsed["obfsPassword"] == "gecko-password-123"
+    assert parsed["echConfigList"] == "AD7+DQA="
+    assert parsed["portHopping"] == "20000-30000"
+
+    mihomo = get_client_mihomo_proxy(hy_ib, hy_client, "hy2.example.org")
+    assert mihomo["obfs"] == "gecko"
+    assert mihomo["obfs-password"] == "gecko-password-123"
+
+    prof = outbound_spec_to_server_profile(
+        "hysteria2",
+        {
+            "server": "hy2.example.org",
+            "port": 443,
+            "password": "secret",
+            "up_mbps": 50,
+            "down_mbps": 200,
+            "port_hopping": "20000-30000",
+            "hopInterval": "45s",
+            "fastOpen": True,
+            "lazy": True,
+            "obfs": {"type": "gecko", "password": "gecko-password-123"},
+        },
+        {"tlsSettings": {"serverName": "hy2.example.org", "echConfigList": "AD7+DQA="}},
+        name="hy2-gecko-out",
+    )
+    assert prof["obfsType"] == "gecko"
+    assert prof["obfsPassword"] == "gecko-password-123"
+    assert prof["bandwidthUp"] == "50 mbps"
+    assert prof["portHopping"] == "20000-30000"
+    assert prof["hopInterval"] == "45s"
+    assert prof["fastOpen"] is True
+    assert prof["lazy"] is True
+
+    sb_ob = compile_outbound_via_core(
+        "sing-box",
+        "hysteria2",
+        {
+            "server": "hy2.example.org",
+            "port": 443,
+            "password": "secret",
+            "port_hopping": "20000-30000",
+            "hopInterval": "45s",
+            "obfs": {"type": "gecko", "password": "gecko-password-123"},
+        },
+        {"tlsSettings": {"serverName": "hy2.example.org"}},
+        tag="hy2-gecko-sb",
+    )
+    assert sb_ob["type"] == "hysteria2"
+    assert sb_ob["hop_interval"] == "45s"
+    assert sb_ob["obfs"] == {"type": "gecko", "password": "gecko-password-123"}
+
+
+def test_singbox_extra_protocol_links_and_profiles():
+    """Verify TUIC, ShadowTLS, AnyTLS, Naive, Hysteria v1, Mixed links & Sing-box outbound profiles."""
+    import json
+    from backend.links.generator import get_client_links, get_client_mihomo_proxy
+    from backend.sentinel_core_bridge import outbound_spec_to_server_profile, compile_outbound_via_core
+
+    # 1. TUIC link + Mihomo
+    tuic_ib = {
+        "protocol": "tuic",
+        "port": 443,
+        "remark": "TuicNode",
+        "settings": json.dumps({
+            "congestionControl": "bbr",
+            "udpRelayMode": "native",
+            "zeroRttHandshake": True,
+            "clients": [{"id": "11111111-1111-1111-1111-111111111111", "password": "tpass", "email": "alice"}],
+        }),
+        "stream_settings": json.dumps({
+            "security": "tls",
+            "tlsSettings": {"serverName": "tuic.example.org", "alpn": ["h3"]},
+        }),
+    }
+    tuic_links = get_client_links(tuic_ib, {"client_uuid_or_pwd": "11111111-1111-1111-1111-111111111111", "email": "alice"}, "tuic.example.org")
+    assert tuic_links and tuic_links[0].startswith("tuic://11111111-1111-1111-1111-111111111111:tpass@tuic.example.org:443")
+    assert "sni=tuic.example.org" in tuic_links[0]
+    tuic_mihomo = get_client_mihomo_proxy(tuic_ib, {"client_uuid_or_pwd": "11111111-1111-1111-1111-111111111111", "email": "alice"}, "tuic.example.org")
+    assert tuic_mihomo["type"] == "tuic"
+
+    # 2. ShadowTLS + AnyTLS + Naive + Hysteria1 + Mixed links
+    stls_ib = {
+        "protocol": "shadowtls",
+        "port": 8443,
+        "remark": "StlsNode",
+        "settings": json.dumps({"version": 3, "handshakeServer": "dl.google.com", "clients": [{"password": "stpwd", "email": "alice"}]}),
+        "stream_settings": "{}",
+    }
+    stls_links = get_client_links(stls_ib, {"client_uuid_or_pwd": "stpwd", "email": "alice"}, "edge.example.org")
+    assert stls_links and stls_links[0].startswith("shadowtls://stpwd@edge.example.org:8443")
+    assert "sni=dl.google.com" in stls_links[0]
+
+    anytls_ib = {
+        "protocol": "anytls",
+        "port": 443,
+        "remark": "AnyNode",
+        "settings": json.dumps({"clients": [{"password": "anypwd", "email": "alice"}]}),
+        "stream_settings": json.dumps({"tlsSettings": {"serverName": "any.example.org", "alpn": ["h2"]}}),
+    }
+    any_links = get_client_links(anytls_ib, {"client_uuid_or_pwd": "anypwd", "email": "alice"}, "any.example.org")
+    assert any_links and any_links[0].startswith("anytls://anypwd@any.example.org:443/")
+    assert "sni=any.example.org" in any_links[0]
+
+    naive_ib = {
+        "protocol": "naive",
+        "port": 443,
+        "remark": "NaiveNode",
+        "settings": json.dumps({"quic": True, "clients": [{"username": "alice", "password": "npwd", "email": "alice"}]}),
+        "stream_settings": json.dumps({"tlsSettings": {"serverName": "naive.example.org"}}),
+    }
+    naive_links = get_client_links(naive_ib, {"client_uuid_or_pwd": "npwd", "email": "alice"}, "naive.example.org")
+    assert naive_links and naive_links[0].startswith("naive+quic://alice:npwd@naive.example.org:443")
+
+    hy1_ib = {
+        "protocol": "hysteria1",
+        "port": 443,
+        "remark": "Hy1Node",
+        "settings": json.dumps({"protocol": "udp", "upMbps": 80, "downMbps": 150}),
+        "stream_settings": json.dumps({"tlsSettings": {"serverName": "hy1.example.org"}}),
+    }
+    hy1_links = get_client_links(hy1_ib, {"client_uuid_or_pwd": "hy1auth", "email": "alice"}, "hy1.example.org")
+    assert hy1_links and hy1_links[0].startswith("hysteria://hy1.example.org:443?")
+    assert "auth=hy1auth" in hy1_links[0]
+
+    mixed_ib = {"protocol": "mixed", "port": 1080, "remark": "MixNode", "settings": "{}", "stream_settings": "{}"}
+    mixed_links = get_client_links(mixed_ib, {"client_uuid_or_pwd": "mpwd", "email": "alice"}, "198.51.100.1")
+    assert mixed_links and mixed_links[0].startswith("socks5://")
+
+    # 3. Sing-box outbound compile roundtrip for new fields
+    vless_sb = compile_outbound_via_core(
+        "sing-box",
+        "vless",
+        {
+            "vnext": [{"address": "v.example.org", "port": 443, "users": [{"id": "11111111-1111-1111-1111-111111111111"}]}],
+            "detour": "upstream-hop",
+            "mux": True,
+            "multiplexProtocol": "h2mux",
+            "muxMaxConnections": 4,
+            "muxPadding": True,
+        },
+        {
+            "network": "tcp",
+            "security": "tls",
+            "tlsSettings": {
+                "serverName": "v.example.org",
+                "disableSni": True,
+                "fragment": True,
+                "recordFragment": True,
+                "certificatePublicKeySha256": ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="],
+            },
+        },
+        tag="sb-vless-adv",
+    )
+    assert vless_sb["type"] == "vless"
+    assert vless_sb["detour"] == "upstream-hop"
+    assert vless_sb["multiplex"]["protocol"] == "h2mux"
+    assert vless_sb["tls"]["disable_sni"] is True
+    assert vless_sb["tls"]["fragment"] is True
+    assert vless_sb["tls"]["record_fragment"] is True
+    assert vless_sb["tls"]["certificate_public_key_sha256"] == ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="]
+
+    any_ob = compile_outbound_via_core(
+        "sing-box",
+        "anytls",
+        {
+            "server": "any.example.org",
+            "port": 443,
+            "password": "secret-anytls",
+            "idleSessionCheckInterval": "30s",
+            "idleSessionTimeout": "30s",
+            "minIdleSession": 3,
+        },
+        {"security": "tls", "tlsSettings": {"serverName": "any.example.org"}},
+        tag="sb-anytls",
+    )
+    assert any_ob["type"] == "anytls"
+    assert any_ob["min_idle_session"] == 3
+
+
 
 

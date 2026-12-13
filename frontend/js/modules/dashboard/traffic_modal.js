@@ -1,61 +1,47 @@
 import { apiFetch } from "../../api.js";
-import { formatBytes, loadComponent } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { formatBytes } from "../../ui.js";
+import { t, tHtml } from "../../i18n.js";
+import { ui } from "../../../facade/index.js";
 
 export async function openGlobalTrafficDetailsModal(selectedDate) {
-    let modal = document.getElementById("global-traffic-details-modal");
-    if (!modal) {
-        await loadComponent("global-traffic-modal", "components/global-traffic-modal.html", "body");
-        modal = document.getElementById("global-traffic-details-modal");
-    }
+    const modal = ui.el("globalTrafficModal.root");
     if (!modal) return;
 
     const dateStr = (typeof selectedDate === "string" && selectedDate.trim()) ? selectedDate.trim() : new Date().toISOString().split("T")[0];
-    const dateEl = document.getElementById("gt-modal-date");
-    if (dateEl) dateEl.innerText = dateStr;
-    modal.style.display = "flex";
-    modal.classList.add("active");
+    ui.setText("globalTrafficModal.dateTitle", dateStr);
+    ui.openModal("globalTrafficModal.root");
 
     const closeModal = () => {
-        modal.style.display = "none";
-        modal.classList.remove("active");
+        ui.closeModal("globalTrafficModal.root");
     };
 
-    const closeBtn = document.getElementById("gt-modal-close-btn");
+    const closeBtn = ui.el("globalTrafficModal.closeBtn");
     if (closeBtn && !closeBtn._hasClick) {
         closeBtn._hasClick = true;
         closeBtn.onclick = closeModal;
-        modal.onclick = (e) => { if (e.target === modal) closeModal(); };
     }
 
-    const tableBody = document.getElementById("gt-modal-table-body");
+    const tableBody = ui.el("globalTrafficModal.tableBody");
     if (!tableBody) return;
-    tableBody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 20px; color: var(--text-muted);">${t("gt_modal_loading", "Загрузка данных...")}</td></tr>`;
+    tableBody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 20px; color: var(--text-muted);">${tHtml("gt_modal_loading", "Загрузка данных...")}</td></tr>`;
 
     const res = await apiFetch(`/panel/api/system/global-traffic-details?date=${dateStr}`);
     if (!res || !res.success) {
-        tableBody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 20px; color: var(--accent-rose);">${t("gt_modal_load_error", "Ошибка загрузки данных")}</td></tr>`;
+        tableBody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 20px; color: var(--accent-rose);">${tHtml("gt_modal_load_error", "Ошибка загрузки данных")}</td></tr>`;
         return;
     }
 
-    const totalBytesEl = document.getElementById("gt-modal-total-bytes");
-    if (totalBytesEl) totalBytesEl.innerText = formatBytes(res.total_bytes);
-    
-    const downBytesEl = document.getElementById("gt-modal-down-bytes");
-    if (downBytesEl) downBytesEl.innerText = formatBytes(res.total_down);
-
-    const upBytesEl = document.getElementById("gt-modal-up-bytes");
-    if (upBytesEl) upBytesEl.innerText = formatBytes(res.total_up);
-
-    const countEl = document.getElementById("gt-modal-client-count");
-    if (countEl) countEl.innerText = res.clients.length;
+    ui.setText("globalTrafficModal.totalBytes", formatBytes(res.total_bytes));
+    ui.setText("globalTrafficModal.downBytes", formatBytes(res.total_down));
+    ui.setText("globalTrafficModal.upBytes", formatBytes(res.total_up));
+    ui.setText("globalTrafficModal.clientCount", res.clients.length);
 
     const renderRows = (filter = "") => {
         const query = filter.toLowerCase().trim();
         const filtered = res.clients.filter(c => c.email.toLowerCase().includes(query));
 
         if (filtered.length === 0) {
-            tableBody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 20px; color: var(--text-muted);">${t("gt_modal_no_data", "Нет данных по клиентам за эту дату")}</td></tr>`;
+            tableBody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 20px; color: var(--text-muted);">${tHtml("gt_modal_no_data", "Нет данных по клиентам за эту дату")}</td></tr>`;
             return;
         }
 
@@ -65,14 +51,14 @@ export async function openGlobalTrafficDetailsModal(selectedDate) {
             const core = (c.core || "singbox").toUpperCase();
             const coreBadgeClass = (core.includes("XRAY")) ? "tag-badge-warp" : (core.includes("HYSTERIA")) ? "tag-badge-blocked" : "tag-badge-proxy";
             return `
-            <tr style="border-bottom: 1px solid rgba(255,255,255,0.03); transition: background 0.2s;" onmouseenter="this.style.background='rgba(255,255,255,0.03)'" onmouseleave="this.style.background='transparent'">
+            <tr class="gt-traffic-row" style="border-bottom: 1px solid rgba(255,255,255,0.03); transition: background 0.2s;">
                 <td style="padding: 10px 14px; font-weight: 600; color: var(--text-primary);">${c.email}</td>
                 <td style="padding: 10px 14px; text-align: center; white-space: nowrap;">
                     <span class="tag-badge tag-badge-direct" style="font-size: 10.5px; padding: 2px 7px; text-transform: uppercase; font-weight: 700;">${proto}</span>
                     <span class="tag-badge ${coreBadgeClass}" style="font-size: 10.5px; padding: 2px 7px; text-transform: uppercase; font-weight: 700; margin-left: 4px;">${core}</span>
                 </td>
-                <td style="padding: 10px 14px; text-align: right; color: var(--accent-green); font-weight: 600;">⬇️ ${formatBytes(c.down)}</td>
-                <td style="padding: 10px 14px; text-align: right; color: var(--accent-purple); font-weight: 600;">⬆️ ${formatBytes(c.up)}</td>
+                <td style="padding: 10px 14px; text-align: right; color: var(--accent-green); font-weight: 600;"><i class="fa-solid fa-arrow-down" style="font-size: 11px; margin-right: 4px;"></i>${formatBytes(c.down)}</td>
+                <td style="padding: 10px 14px; text-align: right; color: var(--accent-purple); font-weight: 600;"><i class="fa-solid fa-arrow-up" style="font-size: 11px; margin-right: 4px;"></i>${formatBytes(c.up)}</td>
                 <td style="padding: 10px 14px; text-align: right; font-weight: 700; color: var(--text-primary);">${formatBytes(c.total)}</td>
                 <td style="padding: 10px 14px; text-align: right;">
                     <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px;">
@@ -89,7 +75,7 @@ export async function openGlobalTrafficDetailsModal(selectedDate) {
 
     renderRows();
 
-    const searchInput = document.getElementById("gt-modal-search");
+    const searchInput = ui.el("globalTrafficModal.searchInput");
     if (searchInput) {
         searchInput.value = "";
         searchInput.oninput = (e) => renderRows(e.target.value);

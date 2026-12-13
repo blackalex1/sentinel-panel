@@ -105,11 +105,13 @@ def test_nodes_lifecycle_and_stealth(client, monkeypatch):
     assert response.status_code == 404
     
     # 7. Test Node Report with valid Token and valid Ed25519 Signature
+    import time as _time
     report_payload = {
         "incident_id": "inc-100",
         "action": "client_banned",
         "client_email": "attacker@sentinel.vpn",
-        "details": "Brute-force attacker blocked locally."
+        "details": "Brute-force attacker blocked locally.",
+        "timestamp": int(_time.time()),
     }
     
     # Generate signature using the node's private key

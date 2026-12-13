@@ -1,0 +1,314 @@
+<!-- Obsidian Glass Theme: Dashboard Screen -->
+<section id="tab-dashboard" class="tab-content tab-view active" data-ui="dashboard.root" data-ui-kind="tab" data-state="active">
+    <!-- Telemetry Donut Rings -->
+    <div class="telemetry-grid">
+        <div class="stat-card">
+            <div class="stat-ring-wrap">
+                <canvas id="cpuCircularChart" data-ui="dashboard.charts.cpuCanvas" data-ui-kind="canvas"></canvas>
+                <span id="cpu-chart-text" class="stat-ring-val" data-ui="dashboard.charts.cpuPercentText" data-ui-kind="text">0%</span>
+            </div>
+            <div class="stat-body">
+                <span class="stat-label" data-i18n="cpu_load">CPU Load</span>
+                <span id="cpu-value" class="stat-detail" data-ui="dashboard.charts.cpuDetailText" data-ui-kind="text">--</span>
+            </div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-ring-wrap">
+                <canvas id="ramCircularChart" data-ui="dashboard.charts.ramCanvas" data-ui-kind="canvas"></canvas>
+                <span id="ram-chart-text" class="stat-ring-val" data-ui="dashboard.charts.ramPercentText" data-ui-kind="text">0%</span>
+            </div>
+            <div class="stat-body">
+                <span class="stat-label" data-i18n="ram_usage">RAM Memory</span>
+                <span id="ram-value" class="stat-detail" data-ui="dashboard.charts.ramDetailText" data-ui-kind="text">--</span>
+            </div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-ring-wrap">
+                <canvas id="swapCircularChart" data-ui="dashboard.charts.swapCanvas" data-ui-kind="canvas"></canvas>
+                <span id="swap-chart-text" class="stat-ring-val" data-ui="dashboard.charts.swapPercentText" data-ui-kind="text">0%</span>
+            </div>
+            <div class="stat-body">
+                <span class="stat-label" data-i18n="swap_usage">Swap Memory</span>
+                <span id="swap-value" class="stat-detail" data-ui="dashboard.charts.swapDetailText" data-ui-kind="text">--</span>
+            </div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-ring-wrap">
+                <canvas id="diskCircularChart" data-ui="dashboard.charts.diskCanvas" data-ui-kind="canvas"></canvas>
+                <span id="disk-chart-text" class="stat-ring-val" data-ui="dashboard.charts.diskPercentText" data-ui-kind="text">0%</span>
+            </div>
+            <div class="stat-body">
+                <span class="stat-label" data-i18n="disk_usage">NVMe / Disk</span>
+                <span id="disk-value" class="stat-detail" data-ui="dashboard.charts.diskDetailText" data-ui-kind="text">--</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Variant 2: Wide 2-Column Command Split -->
+    <div class="wide-split-grid">
+        <!-- Left Column: Global Traffic + Clients Overview stretched edge-to-edge -->
+        <div class="wide-split-col">
+            <section class="panel panel-stretch">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <i class="fa-solid fa-wave-square text-indigo"></i>
+                        <span data-i18n="global_traffic">Глобальный трафик</span>
+                    </div>
+                    <div class="toolbar-group">
+                        <div class="chart-legend">
+                            <span class="legend-item">
+                                <span class="legend-dot legend-dot--down"></span>
+                                <span data-i18n="download">IN</span>
+                                <strong id="net-speed-down-value-usage" class="text-success" data-ui="dashboard.metrics.netSpeedDown" data-ui-kind="text">0 B/s</strong>
+                            </span>
+                            <span class="legend-item">
+                                <span class="legend-dot legend-dot--up"></span>
+                                <span data-i18n="upload">OUT</span>
+                                <strong id="net-speed-up-value-usage" class="text-indigo" data-ui="dashboard.metrics.netSpeedUp" data-ui-kind="text">0 B/s</strong>
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            id="btn-open-traffic-details"
+                            class="btn secondary-btn"
+                            data-ui="dashboard.metrics.openTrafficDetailsBtn"
+                            data-ui-kind="action"
+                            data-ui-variant="secondary"
+                         data-ui-size="sm">
+                            <i class="fa-solid fa-chart-column"></i>
+                            <span data-i18n="traffic_details">Детализация</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="chart-box chart-box--tall">
+                    <canvas id="globalTrafficChart" data-ui="dashboard.charts.globalTrafficCanvas" data-ui-kind="canvas"></canvas>
+                </div>
+            </section>
+
+            <!-- Active Clients Overview Table -->
+            <section class="panel panel-clients-fill">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <i class="fa-solid fa-users text-indigo"></i>
+                        <span data-i18n="clients_overview">Обзор клиентов</span>
+                    </div>
+
+                    <div class="toolbar-group">
+                        <span class="switch-chip">
+                            <label class="switch-toggle">
+                                <input id="dashboard-filter-online" type="checkbox" data-ui="dashboard.clients.filterOnline" data-ui-kind="field" data-ui-control="switch" />
+                                <span class="switch-slider"></span>
+                            </label>
+                            <label for="dashboard-filter-online" style="cursor: pointer;" data-i18n="filter_online">Online</label>
+                        </span>
+
+                        <span class="switch-chip">
+                            <label class="switch-toggle">
+                                <input id="dashboard-filter-blocked" type="checkbox" data-ui="dashboard.clients.filterBlocked" data-ui-kind="field" data-ui-control="switch" />
+                                <span class="switch-slider"></span>
+                            </label>
+                            <label for="dashboard-filter-blocked" style="cursor: pointer;" data-i18n="filter_blocked">Blocked</label>
+                        </span>
+
+                        <input
+                            id="dashboard-clients-search"
+                            type="text"
+                            class="glass-input"
+                            data-ui="dashboard.clients.searchInput"
+                            data-ui-kind="field"
+                            data-ui-control="text"
+                            data-i18n-placeholder="search_clients"
+                            placeholder="Поиск клиента..."
+                            style="width: 210px;"
+                        />
+
+                        <button
+                            type="button"
+                            id="dashboard-clients-refresh"
+                            class="icon-btn"
+                            data-ui="dashboard.clients.refreshBtn"
+                            data-ui-kind="action"
+                            data-ui-variant="icon"
+                            data-i18n-title="refresh"
+                            title="Обновить"
+                         data-ui-size="sm">
+                            <i class="fa-solid fa-rotate"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="table-wrap table-container table-wrap-fill">
+                    <table class="data-table glass-table">
+                        <thead>
+                            <tr>
+                                <th dash-sort="email" style="cursor: pointer;" data-i18n="client_email">Клиент</th>
+                                <th dash-sort="status" style="cursor: pointer;" data-i18n="status">Статус</th>
+                                <th dash-sort="inbound" style="cursor: pointer;" data-i18n="inbound">Подключение</th>
+                                <th dash-sort="used" style="cursor: pointer;" data-i18n="traffic_used">Трафик (Up / Down)</th>
+                                <th dash-sort="limit" style="cursor: pointer;" data-i18n="traffic_limit">Лимит</th>
+                                <th dash-sort="expiry" style="cursor: pointer;" data-i18n="expiry_date">Срок</th>
+                                <th style="text-align: right;" data-i18n="actions">Действия</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dashboard-clients-table-body" data-ui="dashboard.clients.tableBody" data-ui-kind="list"></tbody>
+                    </table>
+                </div>
+
+                <template data-ui="dashboard.clients.rowTemplate" data-ui-kind="template">
+                    <tr>
+                        <td><strong data-slot="email"></strong></td>
+                        <td><span data-slot-html="status"></span></td>
+                        <td><button type="button" class="proto-tag inbound-link" data-action="open-inbound" data-slot="inbound"></button></td>
+                        <td class="mono"><span data-slot="up"></span> <span class="text-subtle">/</span> <span data-slot="down"></span></td>
+                        <td data-slot-html="limits"></td>
+                        <td class="mono" data-slot="expiry"></td>
+                        <td>
+                            <div class="actions-group" style="justify-content: flex-end;">
+                                <button type="button" class="table-action-btn" data-action="links" data-i18n-title="links" title="Ссылки / QR">
+                                    <i class="fa-solid fa-qrcode"></i>
+                                </button>
+                                <button type="button" class="table-action-btn edit-btn" data-action="edit" data-i18n-title="edit" title="Редактировать">
+                                    <i class="fa-regular fa-pen-to-square"></i>
+                                </button>
+                                <button type="button" class="table-action-btn delete-btn" data-action="delete" data-i18n-title="delete" title="Удалить">
+                                    <i class="fa-regular fa-trash-can"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                </template>
+            </section>
+        </div>
+
+        <!-- Right Column: Node Telemetry + Active Inbounds Summary -->
+        <div class="wide-split-col">
+            <section class="panel">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <i class="fa-solid fa-server text-success"></i>
+                        <span data-i18n="system_info">Телеметрия узла</span>
+                    </div>
+                    <span id="sys-uptime" class="proto-tag" data-ui="dashboard.metrics.uptime" data-ui-kind="text">--</span>
+                </div>
+
+                <div class="block-list">
+                    <div class="block-item">
+                        <div class="block-item-main">
+                            <span class="block-item-tag" data-i18n="network_total">Total I/O</span>
+                        </div>
+                        <div class="block-item-meta mono">
+                            <span class="text-success"><i class="fa-solid fa-arrow-down"></i> <span id="net-down-value" data-ui="dashboard.metrics.netDownTotal" data-ui-kind="text">0 B</span></span>
+                            <span class="text-subtle">/</span>
+                            <span class="text-indigo"><i class="fa-solid fa-arrow-up"></i> <span id="net-up-value" data-ui="dashboard.metrics.netUpTotal" data-ui-kind="text">0 B</span></span>
+                        </div>
+                    </div>
+
+                    <div class="block-item">
+                        <div class="block-item-main">
+                            <span class="core-tile core-tile--xray">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="#06b6d4" aria-hidden="true"><path d="M 11,1 C 9.5,7 7,9.5 1,11 L 11,11 Z M 13,1 L 13,11 L 23,11 C 17,9.5 14.5,7 13,1 Z M 13,23 C 14.5,17 17,14.5 23,13 L 13,13 Z M 11,23 L 11,13 L 1,13 C 7,14.5 9.5,17 11,23 Z"></path></svg>
+                            </span>
+                            <span class="block-item-tag">Xray Core</span>
+                            <span id="sys-xray-version" class="mono text-subtle" data-ui="dashboard.metrics.xrayVersion" data-ui-kind="text">--</span>
+                        </div>
+                        <div class="block-item-meta">
+                            <span id="sys-xray-state" class="badge" data-ui="dashboard.metrics.xrayState" data-ui-kind="state">--</span>
+                        </div>
+                    </div>
+
+                    <div class="block-item">
+                        <div class="block-item-main">
+                            <span class="core-tile core-tile--hysteria">
+                                <svg width="16" height="12" viewBox="0 0 442.19 323.31" aria-hidden="true"><polygon fill="#10b981" points="72.8 140.45 60.1 285.55 102.51 285.55 111.5 182.86 111.54 182.86 115.21 140.45 72.8 140.45"></polygon><polygon fill="#10b981" points="124.16 37.75 81.76 37.75 76.19 101.36 118.59 101.36 124.16 37.75"></polygon><polygon fill="#10b981" points="318.36 285.56 360.44 285.56 366.01 221.95 323.9 221.95 318.36 285.56"></polygon><polygon fill="#10b981" points="382.09 37.76 340 37.76 329.16 161.66 221.09 161.66 206.95 323.31 292.78 201.84 438.67 201.84 442.19 161.66 371.25 161.66 382.09 37.76"></polygon><polygon fill="#ffbc00" points="149.41 121.47 3.52 121.47 0 161.66 221.09 161.66 235.23 0 149.41 121.47"></polygon></svg>
+                            </span>
+                            <span class="block-item-tag">Hysteria 2</span>
+                            <span id="sys-hysteria-version" class="mono text-subtle" data-ui="dashboard.metrics.hysteriaVersion" data-ui-kind="text">--</span>
+                        </div>
+                        <div class="block-item-meta">
+                            <span id="sys-hysteria-state" class="badge" data-ui="dashboard.metrics.hysteriaState" data-ui-kind="state">--</span>
+                        </div>
+                    </div>
+
+                    <div class="block-item">
+                        <div class="block-item-main">
+                            <span class="core-tile core-tile--singbox">
+                                <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 C12.6 2.5 13.2 2.8 13.8 3.1 L20.5 6.5 C21.4 7.0 21.6 7.8 21.2 8.5 L12 13.2 L2.8 8.5 C2.4 7.8 2.6 7.0 3.5 6.5 L10.2 3.1 C10.8 2.8 11.4 2.5 12 2.5 Z" fill="#f59e0b"></path><path d="M2.8 8.5 L12 13.2 V20.5 C12 21.3 11.3 21.9 10.5 21.5 L3.8 18.2 C2.9 17.7 2.4 16.8 2.4 15.8 V9.5 C2.4 8.9 2.5 8.6 2.8 8.5 Z" fill="#d97706"></path><path d="M12 13.2 L21.2 8.5 C21.5 8.6 21.6 8.9 21.6 9.5 V15.8 C21.6 16.8 21.1 17.7 20.2 18.2 L13.5 21.5 C12.7 21.9 12 21.3 12 20.5 V13.2 Z" fill="#b45309"></path><path d="M6.5 4.7 L9.8 3.0 C10.2 3.2 10.6 3.4 11.0 3.6 L18.5 10.2 L15.2 11.8 L6.5 4.7 Z" fill="#fef3c7"></path><path d="M18.5 10.2 L18.5 14.5 C18.5 15.2 17.8 15.6 17.2 15.3 L15.2 14.2 V11.8 L18.5 10.2 Z" fill="#fde68a"></path></svg>
+                            </span>
+                            <span class="block-item-tag">Sing-box</span>
+                            <span id="sys-singbox-version" class="mono text-subtle" data-ui="dashboard.metrics.singboxVersion" data-ui-kind="text">--</span>
+                        </div>
+                        <div class="block-item-meta">
+                            <span id="sys-singbox-state" class="badge" data-ui="dashboard.metrics.singboxState" data-ui-kind="state">--</span>
+                        </div>
+                    </div>
+
+                    <div class="block-item">
+                        <div class="block-item-main">
+                            <i class="fa-solid fa-globe" style="color: #06b6d4; width: 16px; text-align: center;"></i>
+                            <span class="block-item-tag" data-i18n="dashboard_server_ip">Public IP</span>
+                        </div>
+                        <div class="block-item-meta">
+                            <span id="sys-ip" class="mono text-primary" data-ui="dashboard.metrics.serverIp" data-ui-kind="text">0.0.0.0</span>
+                        </div>
+                    </div>
+
+                    <div class="block-item">
+                        <div class="block-item-main">
+                            <i class="fa-solid fa-gauge-high" style="color: var(--accent-success); width: 16px; text-align: center;"></i>
+                            <span class="block-item-tag" data-i18n="dashboard_bbr_status">BBR</span>
+                        </div>
+                        <div class="block-item-meta">
+                            <span id="sys-bbr" class="badge" data-ui="dashboard.metrics.bbrStatus" data-ui-kind="state">--</span>
+                            <button
+                                type="button"
+                                id="enable-bbr-btn"
+                                class="btn btn-outline-success"
+                                data-ui="dashboard.metrics.enableBbrBtn"
+                                data-ui-kind="action"
+                                data-ui-variant="outline-success"
+                                style="display: none;"
+                             data-ui-size="sm">
+                                <i class="fa-solid fa-bolt"></i>
+                                <span data-i18n="dashboard_enable_bbr">Включить BBR</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Active Inbounds Summary -->
+            <section class="panel panel-stretch">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <i class="fa-solid fa-diagram-project text-indigo"></i>
+                        <span data-i18n="nav_inbounds">Активные подключения (Inbounds)</span>
+                    </div>
+                    <span id="dash-inbounds-summary-badge" class="proto-tag" data-ui="dashboard.inboundsSummary.badge" data-ui-kind="text">--</span>
+                </div>
+
+                <div id="dash-inbounds-summary-list" class="block-list" data-ui="dashboard.inboundsSummary.list" data-ui-kind="list" style="flex: 1;"></div>
+
+                <div class="block-item" style="margin-top: 10px;">
+                    <span class="text-muted">Клиентов в сети / Всего</span>
+                    <span id="dash-inbounds-clients-count" class="mono text-primary" data-ui="dashboard.inboundsSummary.clientsCount" data-ui-kind="text">--</span>
+                </div>
+
+                <template data-ui="dashboard.inboundsSummary.itemTemplate" data-ui-kind="template">
+                    <div class="block-item inbounds-summary-row" data-action="open-inbound-summary">
+                        <div class="block-item-main">
+                            <span class="proto-tag" data-slot="protocol"></span>
+                            <span class="block-item-tag" data-slot="remark"></span>
+                        </div>
+                        <div class="block-item-meta mono">
+                            <span class="text-muted" data-slot="clients"></span>
+                            <span class="badge" data-slot="stateText" data-action="stateBadge" data-ui-kind="state"></span>
+                        </div>
+                    </div>
+                </template>
+            </section>
+        </div>
+    </div>
+</section>

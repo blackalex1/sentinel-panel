@@ -27,7 +27,11 @@ pip install -r requirements.txt
 
 echo "[+] Загрузка актуального ядра Sentinel-Core (Go CLI + C-FFI)..."
 if [ -f "$SCRIPT_DIR/installation/fetch_core.sh" ]; then
-    bash "$SCRIPT_DIR/installation/fetch_core.sh" "$SCRIPT_DIR/bin" --auto
+    FETCH_CORE_ARGS=("$SCRIPT_DIR/bin" --auto)
+    if [ -f "$SCRIPT_DIR/VERSION" ] && grep -qiE '(beta|alpha|rc|dev|pre)' "$SCRIPT_DIR/VERSION" 2>/dev/null; then
+        FETCH_CORE_ARGS+=(--beta)
+    fi
+    bash "$SCRIPT_DIR/installation/fetch_core.sh" "${FETCH_CORE_ARGS[@]}"
 fi
 
 echo "[+] Загрузка proxy-движков (Sing-box, Xray-core, Hysteria 2)..."

@@ -126,35 +126,45 @@ def test_clear_ambient_capabilities_invokes_prctl_on_linux_non_root(monkeypatch)
 
 
 def test_validate_inbound_port_collision_distinguishes_permission_denied(monkeypatch):
-    monkeypatch.setattr("backend.routes.inbounds.validation.get_all_inbounds", lambda: [])
+    import backend.routes.inbounds.validation as val_mod
 
-    class FakeSocket:
-        def __init__(self, exc_to_raise):
-            self.exc_to_raise = exc_to_raise
+    monkeypatch.setattr(val_mod, "get_all_inbounds", lambda: [])
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def settimeout(self, t):
-            pass
-
-        def bind(self, addr):
-            raise self.exc_to_raise
-
-    # PermissionError (EACCES) must yield permission error message, not "busy in OS"
-    monkeypatch.setattr(socket, "socket", lambda *a, **kw: FakeSocket(PermissionError(errno.EACCES, "Permission denied")))
+    # 1. PermissionError (EACCES) surfaced from sentinel-core native port bind check
+    monkeypatch.setattr(
+        val_mod,
+        "validate_inbound_spec",
+        lambda req: {
+            "valid": False,
+            "error": "Permission denied binding port 443 in OS (root or CAP_NET_BIND_SERVICE capability required).",
+        },
+    )
     msg_perm = validate_inbound_port_collision(443, "vless", {}, lang="en")
     assert msg_perm is not None
     assert "CAP_NET_BIND_SERVICE" in msg_perm
 
-    # Address already in use (EADDRINUSE) must still report port busy
-    monkeypatch.setattr(socket, "socket", lambda *a, **kw: FakeSocket(OSError(errno.EADDRINUSE, "Address already in use")))
+    # 2. Address already in use (EADDRINUSE) surfaced from sentinel-core native port bind check
+    monkeypatch.setattr(
+        val_mod,
+        "validate_inbound_spec",
+        lambda req: {"valid": False, "error": "TCP port 443 is already in use by another process in OS."},
+    )
     msg_busy = validate_inbound_port_collision(443, "vless", {}, lang="en")
     assert msg_busy is not None
     assert "already in use" in msg_busy
+
+    # 3. Live Go FFI call detects occupied port in OS without Python socket duplicate
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("0.0.0.0", 0))
+    s.listen(1)
+    busy_port = s.getsockname()[1]
+    monkeypatch.undo()
+    monkeypatch.setattr(val_mod, "get_all_inbounds", lambda: [])
+    try:
+        live_err = validate_inbound_port_collision(busy_port, "vless", {}, lang="en")
+        assert live_err is not None and "already in use" in live_err
+    finally:
+        s.close()
 
 
 def test_docker_entrypoint_security_and_capability_guards():

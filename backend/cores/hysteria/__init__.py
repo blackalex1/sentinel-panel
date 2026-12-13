@@ -3,6 +3,7 @@ from backend.cores.hysteria.paths import (
     HYSTERIA_BIN_PATH,
     HYSTERIA_CERT_PATH,
     HYSTERIA_KEY_PATH,
+    HYSTERIA_ECH_DIR,
 )
 from backend.cores.hysteria.core import (
     get_latest_hysteria_version_info,
@@ -20,6 +21,8 @@ from backend.cores.hysteria.config import (
 )
 from backend.cores.hysteria.service import (
     get_hysteria_logs,
+    get_last_hysteria_error,
+    set_last_hysteria_error,
     is_hysteria_running,
     start_hysteria,
     stop_hysteria,

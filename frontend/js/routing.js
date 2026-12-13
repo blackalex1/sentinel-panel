@@ -2,15 +2,10 @@ import { apiFetch } from "./api.js";
 import { showToast } from "./ui.js";
 import { t } from "./i18n.js";
 import {
-    outboundsCache,
     loadOutbounds,
     openOutboundModal,
     toggleOutbound,
-    deleteOutbound,
-    updateOutboundFormFields,
-    populateOutboundDropdowns,
-    validateOutboundForm,
-    parseProxyLink
+    deleteOutbound
 } from "./modules/routing/outbounds.js";
 import {
     loadRoutingRules,

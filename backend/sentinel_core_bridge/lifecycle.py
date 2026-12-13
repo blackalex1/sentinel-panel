@@ -1,7 +1,7 @@
 import json
 import logging
 import os
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 
 from backend.sentinel_core_bridge.ffi import (
     _ffi_call_str,
@@ -136,6 +136,47 @@ def ensure_singbox_failover(clash_addr: str = "127.0.0.1:9090") -> bool:
             return True
     except Exception as e:
         logger.debug("FFI ensure_singbox_failover error: %s", e)
+    return False
+
+
+def configure_supervisor(
+    clash_addr: str = "",
+    xray_api_addr: str = "",
+    hysteria_ports: Optional[List[int]] = None,
+    log_paths: Optional[Dict[str, str]] = None,
+    clash_secret: str = "",
+    language: Optional[str] = None,
+    locales_dir: Optional[str] = None,
+) -> bool:
+    """Configures sentinel-core supervisor endpoints, locale settings, and log paths."""
+    from backend.sentinel_core_bridge.ffi import _get_panel_locales_dir, _resolve_panel_locale
+    payload: Dict[str, Any] = {}
+    if clash_addr:
+        payload["clashAddr"] = str(clash_addr).strip()
+    if clash_secret:
+        payload["clashSecret"] = str(clash_secret).strip()
+    if xray_api_addr:
+        payload["xrayApiAddr"] = str(xray_api_addr).strip()
+    if hysteria_ports:
+        ports = [int(p) for p in hysteria_ports if int(p) > 0]
+        if ports:
+            payload["hysteriaPorts"] = ports
+    if log_paths:
+        payload["logPaths"] = {str(k): str(v) for k, v in log_paths.items() if k and v}
+    eff_lang = str(language or _resolve_panel_locale() or "").strip().lower()
+    if eff_lang:
+        payload["language"] = eff_lang
+    eff_locales_dir = str(locales_dir if locales_dir is not None else _get_panel_locales_dir()).strip()
+    if eff_locales_dir:
+        payload["localesDir"] = eff_locales_dir
+    if not payload:
+        return True
+    try:
+        res = _ffi_call_json("SentinelConfigureSupervisor", json.dumps(payload))
+        if isinstance(res, dict) and res.get("success") is True:
+            return True
+    except Exception as e:
+        logger.debug("FFI configure_supervisor error: %s", e)
     return False
 
 

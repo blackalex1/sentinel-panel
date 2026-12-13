@@ -162,3 +162,38 @@ def test_end_to_end_multiclient_multicore_online_status(monkeypatch):
         assert u in onlines, f"Expected '{u}' to be online, got: {onlines}"
     for u in hy2_clients:
         assert u in onlines, f"Expected '{u}' to be online, got: {onlines}"
+
+
+def test_online_clients_api_non_blocking_fast_path(client, monkeypatch):
+    """Ensure POST /panel/api/clients/onlines returns fast core sessions without stalling on get_unified_traffic."""
+    import backend.routes.clients
+    import backend.routes.clients.actions as actions_mod
+
+    monkeypatch.setattr(backend.routes.clients, "check_auth", lambda r: True)
+
+    with db_session() as session:
+        ib = Inbound(remark="Fast Onlines IB", port=32010, protocol="vless", core="xray", enable=1)
+        session.add(ib)
+        session.commit()
+        session.add(ClientStats(inbound_id=ib.id, email="fast_user@test.com", client_uuid_or_pwd="pwd_fast", enable=1))
+        session.commit()
+
+    actions_mod._last_traffic_check_time = 0.0
+    actions_mod._last_full_traffic_check_time = 0.0
+    monkeypatch.setattr("backend.sentinel_core_bridge.get_online_emails_core", lambda: ["fast_user@test.com"])
+    monkeypatch.setattr("backend.sentinel_core_bridge.get_active_sessions", lambda: [])
+
+    def slow_unified_traffic():
+        time.sleep(0.8)
+        return {}
+
+    monkeypatch.setattr("backend.sentinel_core_bridge.get_unified_traffic", slow_unified_traffic)
+
+    t0 = time.perf_counter()
+    res = client.post("/panel/api/clients/onlines")
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    assert res.status_code == 200
+    data = res.json()
+    assert data["success"] is True
+    assert "fast_user@test.com" in data["onlines"]
+    assert elapsed_ms < 400, f"Expected fast non-blocking response (<400ms), got {elapsed_ms:.1f}ms"

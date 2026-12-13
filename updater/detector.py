@@ -17,6 +17,7 @@ from .ui import (
     log_banner,
     log_info,
     log_warn,
+    ut,
 )
 
 
@@ -62,14 +63,14 @@ def prompt_target_selection() -> TargetType:
     if not sys.stdin.isatty():
         return TargetType.CONTROLLER
 
-    log_banner("🎯 ВЫБОР ЦЕЛЕВОГО ПРОЕКТА ДЛЯ ОБНОВЛЕНИЯ", "Sentinel Universal Updater")
+    log_banner(ut("detect_banner_title"), "Sentinel Universal Updater")
     print(f"  {CYAN}1){RESET} 🤖 {GREEN}Proxmox Sentinel Bot{RESET} (Python / Sing-box / Xray / Systemd)")
     print(f"  {CYAN}2){RESET} 🖥️  {GREEN}Sentinel Panel{RESET} (Docker Compose / Postgres / Web UI)")
-    print(f"  {CYAN}3){RESET} 🌐 {GREEN}Обновить оба проекта (All){RESET}\n")
+    print(f"  {CYAN}3){RESET} 🌐 {GREEN}{ut('detect_opt_all')}{RESET}\n")
 
     while True:
         try:
-            raw = input(f"  {BOLD}Выберите вариант [1-3]{RESET} (по умолчанию 1): ").strip()
+            raw = input(f"  {BOLD}{ut('detect_prompt_choice')}{RESET} ({ut('default_word')} 1): ").strip()
         except (EOFError, KeyboardInterrupt):
             print("")
             return TargetType.CONTROLLER
@@ -80,4 +81,4 @@ def prompt_target_selection() -> TargetType:
             return TargetType.PANEL
         elif raw == "3":
             return TargetType.ALL
-        log_warn("Неверный выбор. Введите 1, 2 или 3.")
+        log_warn(ut("invalid_choice_1_3"))

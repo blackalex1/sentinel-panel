@@ -102,9 +102,9 @@ REPO="blackalex1/sentinel-core"
 if [ "$OS" = "windows" ]; then
     BIN_NAME="sentinel-core-windows-${ARCH}.exe"
     DEST_BIN="$BIN_DIR/sentinel-core.exe"
-    LIB_NAME="sentinel-core-windows-${ARCH}.dll"
-    DEST_LIB="$BIN_DIR/sentinel-core.dll"
-    ALT_LIB="$BIN_DIR/libsentinel-core.dll"
+    LIB_NAME="libsentinel-core-windows-${ARCH}.dll"
+    DEST_LIB="$BIN_DIR/libsentinel-core.dll"
+    ALT_LIB="$BIN_DIR/sentinel-core.dll"
 else
     BIN_NAME="sentinel-core-${OS}-${ARCH}"
     DEST_BIN="$BIN_DIR/sentinel-core"
@@ -142,7 +142,7 @@ API_URLS=(
 )
 
 if command -v curl &>/dev/null; then
-    API_CURL_OPTS=("-fsSL" "-k" "-H" "User-Agent: SentinelPanel/1.0" "--connect-timeout" "5" "--max-time" "10")
+    API_CURL_OPTS=("-fsSL" "-H" "User-Agent: SentinelPanel/1.0" "--connect-timeout" "5" "--max-time" "10")
     if [ -n "$VALID_PROXY" ]; then
         PROXY_ARG="$VALID_PROXY"
         [[ "$PROXY_ARG" =~ ^socks5:// ]] && PROXY_ARG="socks5h://${PROXY_ARG#socks5://}"
@@ -239,12 +239,14 @@ fi
 
 echo "[+] Выбранная версия Sentinel-Core: $SELECTED_TAG"
 
-# 5. Fetch asset digests from GitHub API
+# 5. Fetch asset digests and checksums.txt
 DIGEST_FILE="/tmp/sentinel_core_digests.$$"
-rm -f "$DIGEST_FILE"
+CHECKSUMS_FILE="/tmp/sentinel_core_checksums.$$"
+rm -f "$DIGEST_FILE" "$CHECKSUMS_FILE"
+trap 'rm -f "$DIGEST_FILE" "$CHECKSUMS_FILE"' EXIT
 
 if command -v curl &>/dev/null; then
-    DIG_CURL_OPTS=("-fsSL" "-k" "--connect-timeout" "5" "--max-time" "10")
+    DIG_CURL_OPTS=("-fsSL" "--connect-timeout" "5" "--max-time" "10")
     if [ -n "$VALID_PROXY" ]; then
         PROXY_ARG="$VALID_PROXY"
         [[ "$PROXY_ARG" =~ ^socks5:// ]] && PROXY_ARG="socks5h://${PROXY_ARG#socks5://}"
@@ -278,6 +280,28 @@ except Exception:
 " 2>/dev/null || true
             fi
             [ -s "$DIGEST_FILE" ] && break
+        fi
+    done
+
+    if [ -n "$SELECTED_TAG" ]; then
+        CHECKSUM_URLS=(
+            "https://github.com/$REPO/releases/download/$SELECTED_TAG/checksums.txt"
+            "https://gh-proxy.com/https://github.com/$REPO/releases/download/$SELECTED_TAG/checksums.txt"
+            "https://ghfast.top/https://github.com/$REPO/releases/download/$SELECTED_TAG/checksums.txt"
+            "https://ghproxy.net/https://github.com/$REPO/releases/download/$SELECTED_TAG/checksums.txt"
+        )
+    else
+        CHECKSUM_URLS=(
+            "https://github.com/$REPO/releases/latest/download/checksums.txt"
+            "https://gh-proxy.com/https://github.com/$REPO/releases/latest/download/checksums.txt"
+            "https://ghfast.top/https://github.com/$REPO/releases/latest/download/checksums.txt"
+        )
+    fi
+    for cs_url in "${CHECKSUM_URLS[@]}"; do
+        RAW_CS=$(curl "${DIG_CURL_OPTS[@]}" "$cs_url" 2>/dev/null || true)
+        if [ -n "$RAW_CS" ] && echo "$RAW_CS" | grep -qE '^[0-9a-fA-F]{64}[[:space:]]+'; then
+            printf '%s\n' "$RAW_CS" > "$CHECKSUMS_FILE"
+            break
         fi
     done
 fi
@@ -315,7 +339,7 @@ DIRECT_GITHUB_BLOCKED=0
 download_asset() {
     local ASSET_NAME="$1"
     local DEST_PATH="$2"
-    local IS_EXEC="$3"
+    local REQUIRE_CHECKSUM="$3"
     local SUCCESS=0
 
     for BASE_URL in "${URL_CANDIDATES[@]}"; do
@@ -337,7 +361,7 @@ download_asset() {
         echo "  ➜ Попытка загрузки $ASSET_NAME из $HOST_LABEL..."
 
         if command -v curl &>/dev/null; then
-            local OPTS=("-fsSL" "-k")
+            local OPTS=("-fsSL")
             if [ -n "$VALID_PROXY" ]; then
                 local PROXY_ARG="$VALID_PROXY"
                 [[ "$PROXY_ARG" =~ ^socks5:// ]] && PROXY_ARG="socks5h://${PROXY_ARG#socks5://}"
@@ -351,7 +375,7 @@ download_asset() {
         fi
 
         if [ ! -s "$TMP_FILE" ] && command -v wget &>/dev/null; then
-            local WGET_OPTS=(-q --no-check-certificate -T 10 -t 1)
+            local WGET_OPTS=(-q -T 10 -t 1)
             if [ "$IS_MIRROR" -eq 0 ] && [ -n "$VALID_PROXY" ]; then
                 WGET_OPTS+=("-e" "http_proxy=$VALID_PROXY" "-e" "https_proxy=$VALID_PROXY")
             fi
@@ -362,8 +386,6 @@ download_asset() {
             python3 -c "
 import urllib.request, ssl
 ctx = ssl.create_default_context()
-ctx.check_hostname = False
-ctx.verify_mode = ssl.CERT_NONE
 https_handler = urllib.request.HTTPSHandler(context=ctx)
 proxy = '$VALID_PROXY' if $IS_MIRROR == 0 else ''
 handlers = [https_handler]
@@ -386,17 +408,27 @@ except Exception:
                 continue
             fi
 
-            # Digest check
-            local EXPECTED_ENTRY=""
-            if [ -f "$DIGEST_FILE" ]; then
-                EXPECTED_ENTRY=$(grep -E "^${ASSET_NAME}=" "$DIGEST_FILE" 2>/dev/null | head -n 1)
+            # Digest check (checksums.txt or GitHub API digest)
+            local EXPECTED_HASH=""
+            if [ -f "$CHECKSUMS_FILE" ]; then
+                EXPECTED_HASH=$(awk -v target="$ASSET_NAME" '{ f=$2; sub(/^\*/, "", f); gsub(/^.*\//, "", f); if (f == target) { print tolower($1); exit } }' "$CHECKSUMS_FILE" 2>/dev/null || true)
             fi
-            local EXPECTED_DIGEST=$(echo "$EXPECTED_ENTRY" | cut -d'=' -f2 | tr -d '\r\n ')
-            local EXPECTED_HASH="${EXPECTED_DIGEST#sha256:}"
+            if [ -z "$EXPECTED_HASH" ] && [ -f "$DIGEST_FILE" ]; then
+                local EXPECTED_ENTRY
+                EXPECTED_ENTRY=$(grep -E "^${ASSET_NAME}=" "$DIGEST_FILE" 2>/dev/null | head -n 1)
+                local EXPECTED_DIGEST=$(echo "$EXPECTED_ENTRY" | cut -d'=' -f2 | tr -d '\r\n ')
+                EXPECTED_HASH="${EXPECTED_DIGEST#sha256:}"
+                EXPECTED_HASH="$(echo "$EXPECTED_HASH" | tr '[:upper:]' '[:lower:]')"
+            fi
+            if [ -z "$EXPECTED_HASH" ] && [ "$REQUIRE_CHECKSUM" -eq 1 ]; then
+                echo "[-] Отсутствует SHA-256 контрольная сумма для $ASSET_NAME; установка отклонена."
+                rm -f "$TMP_FILE"
+                break
+            fi
             if [ -n "$EXPECTED_HASH" ]; then
                 local ACTUAL_HASH
-                ACTUAL_HASH=$(calc_sha256 "$TMP_FILE")
-                if [ -n "$ACTUAL_HASH" ] && [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
+                ACTUAL_HASH=$(calc_sha256 "$TMP_FILE" | tr '[:upper:]' '[:lower:]')
+                if [ -z "$ACTUAL_HASH" ] || [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
                     echo "[-] Несовпадение SHA-256 для $ASSET_NAME. Пробуем следующее зеркало..."
                     rm -f "$TMP_FILE"
                     continue
@@ -414,7 +446,6 @@ except Exception:
         rm -f "$TMP_FILE"
     done
 
-    rm -f "$DIGEST_FILE"
     if [ "$SUCCESS" -eq 0 ]; then
         if [ -z "$EXPLICIT_TAG" ] && [ "$FORCE_MODE" -eq 0 ] && [ -f "$DEST_PATH" ]; then
             echo "[-] Не удалось загрузить $ASSET_NAME из релиза. Сохранена локальная копия."
@@ -433,7 +464,7 @@ download_asset "$BIN_NAME" "$DEST_BIN" 1 || true
 # 8. Download C-Shared library
 echo "[+] Загрузка библиотеки $LIB_NAME..."
 LIB_DL_OK=1
-if ! download_asset "$LIB_NAME" "$DEST_LIB" 0; then
+if ! download_asset "$LIB_NAME" "$DEST_LIB" 1; then
     LIB_DL_OK=0
 fi
 

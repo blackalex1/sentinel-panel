@@ -1,4 +1,5 @@
 import { apiFetch } from "./api.js";
+import { ui } from "../facade/index.js";
 
 function safeGetLang() {
     try {
@@ -28,15 +29,13 @@ export let translations = {};
  */
 export async function initI18n() {
     try {
-        // 1. Запрос списка доступных языков
-        const langRes = await apiFetch("/api/locales");
+        const [langRes] = await Promise.all([
+            apiFetch("/api/locales"),
+            loadLanguage(currentLang),
+        ]);
         if (langRes && langRes.success) {
             renderLanguageSelector(langRes.obj);
         }
-        
-        // 2. Загружаем словарь для текущего выбранного языка
-        await loadLanguage(currentLang);
-        
     } catch (e) {
         console.error("[i18n] Initialization failed:", e);
     }
@@ -46,7 +45,7 @@ export async function initI18n() {
  * Динамически рендерит опции выбора языка
  */
 function renderLanguageSelector(languages) {
-    const select = document.getElementById("lang-select");
+    const select = ui.el("topbar.langSelect");
     if (!select) return;
     
     select.innerHTML = "";
@@ -79,7 +78,7 @@ export async function changeLanguage(langCode) {
     if (success) {
         window.dispatchEvent(new CustomEvent("show-toast", {
             detail: {
-                text: currentLang === "ru" ? "Язык изменен на Русский" : "Language changed to English"
+                text: t("lang_changed", "Language updated")
             }
         }));
 
@@ -89,29 +88,35 @@ export async function changeLanguage(langCode) {
         }));
         
         // Также синхронизируем выбор языка с настройками профиля на бэкенде
+        // Передаём только language, чтобы не запускать лишний рестарт ядер через decoy_*
         try {
-            const settingsRes = await apiFetch("/api/settings");
-            if (settingsRes && settingsRes.success) {
-                await apiFetch("/api/settings/update", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        secret_path: settingsRes.secret_path,
-                        decoy_type: settingsRes.decoy_type,
-                        decoy_value: settingsRes.decoy_value,
-                        block_torrent: settingsRes.block_torrent,
-                        block_advertisers: settingsRes.block_advertisers,
-                        route_chatgpt_warp: settingsRes.route_chatgpt_warp,
-                        ssl_domain: settingsRes.ssl_domain,
-                        ssl_email: settingsRes.ssl_email,
-                        language: langCode
-                    })
-                });
-            }
+            await apiFetch("/api/settings/update", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ language: langCode })
+            });
         } catch (e) {
             console.error("[i18n] Failed to sync language setting to backend:", e);
         }
     }
+}
+
+function resolveThemeQueryHint() {
+    try {
+        if (typeof window !== "undefined") {
+            if (window.location && typeof window.location.search === "string") {
+                const params = new URLSearchParams(window.location.search);
+                const qTheme = params.get("theme");
+                if (qTheme && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(qTheme)) {
+                    return qTheme;
+                }
+            }
+            if (window.sentinelActiveTheme && typeof window.sentinelActiveTheme.id === "string") {
+                return window.sentinelActiveTheme.id;
+            }
+        }
+    } catch (_e) {}
+    return "";
 }
 
 /**
@@ -119,7 +124,12 @@ export async function changeLanguage(langCode) {
  */
 async function loadLanguage(langCode) {
     try {
-        const res = await apiFetch(`/api/locales/${langCode}`);
+        const safeLang = encodeURIComponent(langCode);
+        const themeHint = resolveThemeQueryHint();
+        const url = themeHint
+            ? `/api/locales/${safeLang}?theme=${encodeURIComponent(themeHint)}`
+            : `/api/locales/${safeLang}`;
+        const res = await apiFetch(url);
         if (res && res.success) {
             translations = res.obj;
             translatePage();
@@ -132,13 +142,41 @@ async function loadLanguage(langCode) {
 }
 
 /**
+ * Экранирует HTML-спецсимволы для безопасной вставки строк в HTML-шаблоны.
+ */
+export function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+/**
  * Переводчик по ключу. Если ключ отсутствует, возвращает fallback или сам ключ
  */
-export function t(key, fallback = "") {
-    if (translations && translations[key]) {
-        return translations[key];
+export function t(key, fallback = "", params = null) {
+    let resolvedFallback = fallback;
+    let resolvedParams = params;
+    if (fallback && typeof fallback === "object") {
+        resolvedParams = fallback;
+        resolvedFallback = "";
     }
-    return fallback || key;
+    let text = (translations && translations[key]) ? translations[key] : (resolvedFallback || key);
+    if (resolvedParams && typeof resolvedParams === "object") {
+        for (const [k, v] of Object.entries(resolvedParams)) {
+            text = text.replaceAll(`{${k}}`, String(v ?? ""));
+        }
+    }
+    return text;
+}
+
+/**
+ * HTML-экранированный переводчик для шаблонов, передаваемых в innerHTML / insertAdjacentHTML.
+ */
+export function tHtml(key, fallback = "", params = null) {
+    return escapeHtml(t(key, fallback, params));
 }
 
 /**

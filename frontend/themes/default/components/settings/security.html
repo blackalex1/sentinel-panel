@@ -1,0 +1,125 @@
+<!-- SECTION 1: SECURITY -->
+<div class="settings-section-panel active" id="sec-security" data-ui="settings.security.root" data-ui-kind="section">
+
+<div class="glass-card settings-card">
+<h3 data-i18n="settings_access_credentials"></h3>
+<p class="card-desc" data-i18n="settings_access_desc"></p>
+<div class="settings-form-content" style="margin-top: auto;">
+<div class="input-group">
+<label data-i18n="settings_api_token"></label>
+<div class="copy-input-group">
+<input id="setting-api-token" readonly="" type="text" value="..." data-ui="settings.security.apiToken" data-ui-kind="field" data-ui-control="text"/>
+<button class="btn copy-btn" data-target="setting-api-token" type="button" data-ui="settings.security.copyApiTokenBtn" data-ui-kind="action" data-ui-variant="icon" data-ui-size="sm"><i class="fa-regular fa-copy"></i></button>
+</div>
+<span class="field-desc" data-i18n="settings_api_desc"></span>
+</div>
+<div class="input-group" style="margin-top: 20px;">
+<label data-i18n="settings_secret_path" for="setting-secret-path-input"></label>
+<div class="copy-input-group">
+<input data-i18n-placeholder="settings_secret_path_placeholder" id="setting-secret-path-input" placeholder="" type="text" data-ui="settings.security.secretPath" data-ui-kind="field" data-ui-control="text"/>
+<button class="btn copy-btn" data-target="setting-secret-path-input" id="setting-secret-path-copy-btn" type="button" data-ui="settings.security.copySecretPathBtn" data-ui-kind="action" data-ui-variant="icon" data-ui-size="sm"><i class="fa-regular fa-copy"></i></button>
+</div>
+<span class="field-desc" data-i18n="settings_secret_desc"></span>
+</div>
+<div class="input-group" style="margin-top: 20px;">
+<label data-i18n="settings_session_timeout" for="setting-session-timeout"></label>
+<input id="setting-session-timeout" min="1" placeholder="7" type="number" data-ui="settings.security.sessionTimeout" data-ui-kind="field" data-ui-control="number"/>
+<span class="field-desc" data-i18n="settings_session_timeout_desc"></span>
+</div>
+<div class="input-group" style="margin-top: 20px;">
+<label data-i18n="settings_login_max_attempts" for="setting-login-max-attempts"></label>
+<input id="setting-login-max-attempts" min="1" placeholder="5" type="number" data-ui="settings.security.loginMaxAttempts" data-ui-kind="field" data-ui-control="number"/>
+<span class="field-desc" data-i18n="settings_login_max_attempts_desc"></span>
+</div>
+<div class="input-group" style="margin-top: 20px;">
+<label data-i18n="settings_login_attempts_period" for="setting-login-attempts-period"></label>
+<input id="setting-login-attempts-period" min="1" placeholder="60" type="number" data-ui="settings.security.loginAttemptsPeriod" data-ui-kind="field" data-ui-control="number"/>
+<span class="field-desc" data-i18n="settings_login_attempts_period_desc"></span>
+</div>
+<div class="input-group" style="margin-top: 20px;">
+<label data-i18n="settings_login_fail_delay" for="setting-login-fail-delay"></label>
+<input id="setting-login-fail-delay" min="0" placeholder="1.0" step="0.1" type="number" data-ui="settings.security.loginFailDelay" data-ui-kind="field" data-ui-control="number"/>
+<span class="field-desc" data-i18n="settings_login_fail_delay_desc"></span>
+</div>
+<div style="margin-top: 24px;">
+<button class="btn primary-btn w-100" id="btn-save-access" style="padding: 10px; font-weight: 600;" type="button" data-ui="settings.security.saveAccessBtn" data-ui-kind="action" data-ui-variant="primary" data-ui-size="block"><i class="fa-solid fa-floppy-disk"></i> <span data-i18n="settings_btn_save_short"></span></button>
+</div>
+</div>
+</div>
+
+<div class="glass-card settings-card">
+<h3 data-i18n="settings_credentials_title"></h3>
+<p class="card-desc" data-i18n="settings_credentials_desc"></p>
+<div class="settings-form-content" style="margin-top: auto;">
+<div class="input-group">
+<label data-i18n="settings_current_password" for="setting-cred-current-pwd"></label>
+<input id="setting-cred-current-pwd" placeholder="••••••••" type="password" data-ui="settings.security.credCurrentPwd" data-ui-kind="field" data-ui-control="password"/>
+</div>
+<div class="input-group" style="margin-top: 20px;">
+<label data-i18n="settings_new_username" for="setting-cred-new-user"></label>
+<input data-i18n-placeholder="settings_new_username_placeholder" id="setting-cred-new-user" placeholder="" type="text" data-ui="settings.security.credNewUser" data-ui-kind="field" data-ui-control="text"/>
+</div>
+<div class="input-group" style="margin-top: 20px;">
+<label data-i18n="settings_new_password" for="setting-cred-new-pwd"></label>
+<input data-i18n-placeholder="settings_new_password_placeholder" id="setting-cred-new-pwd" placeholder="" type="password" data-ui="settings.security.credNewPwd" data-ui-kind="field" data-ui-control="password"/>
+</div>
+<div class="input-group" style="margin-top: 20px;">
+<label data-i18n="settings_confirm_password" for="setting-cred-confirm-pwd"></label>
+<input data-i18n-placeholder="settings_confirm_password_placeholder" id="setting-cred-confirm-pwd" placeholder="" type="password" data-ui="settings.security.credConfirmPwd" data-ui-kind="field" data-ui-control="password"/>
+</div>
+<div style="margin-top: 24px;">
+<button class="btn primary-btn w-100" id="btn-save-credentials" style="padding: 10px; font-weight: 600;" type="button" data-ui="settings.security.saveCredentialsBtn" data-ui-kind="action" data-ui-variant="primary" data-ui-size="block"><i class="fa-solid fa-key"></i> <span data-i18n="settings_btn_save_credentials"></span></button>
+</div>
+</div>
+</div>
+
+<div class="glass-card settings-card">
+<h3 data-i18n="settings_2fa_title"></h3>
+<p class="card-desc" data-i18n="settings_2fa_desc"></p>
+<div class="settings-form-content" style="margin-top: auto;">
+<div style="display: flex; justify-content: space-between; align-items: center; background: var(--bg-input); border: 1px solid var(--border-color); border-radius: 12px; padding: 15px 20px; margin-bottom: 20px;">
+<span data-i18n="settings_2fa_status" style="color: var(--text-secondary); font-size: 14px;"></span>
+<span class="badge warning-badge" data-i18n="settings_2fa_disabled" id="2fa-status-badge" style="font-weight: 600; padding: 6px 12px; border-radius: 20px; font-size: 13px;" data-ui="settings.security.twoFaBadge" data-ui-kind="state"></span>
+</div>
+<!-- 2FA Setup Panel -->
+<div id="2fa-setup-panel" style="display: none; flex-direction: column; gap: 15px; margin-bottom: 20px; padding: 15px; border: 1px dashed var(--border-color); border-radius: 12px; background: rgba(255, 255, 255, 0.02);" data-ui="settings.security.twoFaSetupPanel" data-ui-kind="container">
+<p data-i18n="settings_2fa_setup_instructions" style="font-size: 13px; color: var(--text-secondary); line-height: 1.5;"></p>
+<div style="display: flex; justify-content: center; margin: 10px 0;">
+<div id="2fa-qrcode" style="padding: 10px; background: white; border-radius: 8px; display: inline-block;" data-ui="settings.security.twoFaQrCode" data-ui-kind="container"></div>
+</div>
+<div class="input-group">
+<label data-i18n="settings_2fa_secret_label"></label>
+<div class="copy-input-group">
+<input id="setting-2fa-secret" readonly="" type="text" value="..." data-ui="settings.security.twoFaSecret" data-ui-kind="field" data-ui-control="text"/>
+<button class="btn copy-btn" data-target="setting-2fa-secret" type="button" data-ui="settings.security.copyTwoFaSecretBtn" data-ui-kind="action" data-ui-variant="icon" data-ui-size="sm"><i class="fa-regular fa-copy"></i></button>
+</div>
+</div>
+<div class="input-group">
+<label data-i18n="login_2fa_placeholder" for="setting-2fa-code-input"></label>
+<input id="setting-2fa-code-input" maxlength="6" placeholder="000000" style="text-align: center; font-size: 18px; letter-spacing: 5px; font-weight: 600; background: var(--bg-input); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 8px; padding: 10px;" type="text" data-ui="settings.security.twoFaCodeInput" data-ui-kind="field" data-ui-control="text"/>
+</div>
+<button class="btn success-btn w-100" id="btn-2fa-confirm" style="padding: 10px; font-weight: 600;" type="button" data-ui="settings.security.twoFaConfirmBtn" data-ui-kind="action" data-ui-variant="success" data-ui-size="block"><i class="fa-solid fa-check"></i> <span data-i18n="settings_2fa_btn_confirm"></span></button>
+</div>
+<!-- 2FA Disable Panel -->
+<div id="2fa-disable-panel" style="display: none; flex-direction: column; gap: 15px; margin-bottom: 20px; padding: 15px; border: 1px dashed var(--border-color); border-radius: 12px; background: rgba(255, 255, 255, 0.02);" data-ui="settings.security.twoFaDisablePanel" data-ui-kind="container">
+<div class="input-group">
+<label data-i18n="login_2fa_placeholder" for="setting-2fa-disable-code-input"></label>
+<input id="setting-2fa-disable-code-input" maxlength="6" placeholder="000000" style="text-align: center; font-size: 18px; letter-spacing: 5px; font-weight: 600; background: var(--bg-input); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 8px; padding: 10px;" type="text" data-ui="settings.security.twoFaDisableCodeInput" data-ui-kind="field" data-ui-control="text"/>
+</div>
+<button class="btn danger-btn w-100" id="btn-2fa-disable-confirm" style="padding: 10px; font-weight: 600; border: 1px solid rgba(255, 71, 87, 0.3);" type="button" data-ui="settings.security.twoFaDisableConfirmBtn" data-ui-kind="action" data-ui-variant="danger" data-ui-size="block"><i class="fa-solid fa-xmark"></i> <span data-i18n="settings_2fa_btn_disable"></span></button>
+</div>
+<!-- Primary Actions -->
+<div id="2fa-actions-panel" data-ui="settings.security.twoFaActionsPanel" data-ui-kind="container">
+<button class="btn primary-btn w-100" id="btn-2fa-setup-trigger" style="padding: 10px; font-weight: 600;" type="button" data-ui="settings.security.twoFaSetupTriggerBtn" data-ui-kind="action" data-ui-variant="primary" data-ui-size="block"><i class="fa-solid fa-shield-halved"></i> <span data-i18n="settings_2fa_btn_setup"></span></button>
+<button class="btn danger-btn w-100" id="btn-2fa-disable-trigger" style="display: none; padding: 10px; font-weight: 600; border: 1px solid rgba(255, 71, 87, 0.3);" type="button" data-ui="settings.security.twoFaDisableTriggerBtn" data-ui-kind="action" data-ui-variant="danger" data-ui-size="block"><i class="fa-solid fa-lock-open"></i> <span data-i18n="settings_2fa_btn_disable"></span></button>
+</div>
+<!-- Telegram 2FA Toggle -->
+<div style="margin-top: 20px; padding: 15px 20px; background: var(--bg-input); border: 1px solid var(--border-color); border-radius: 12px;">
+<label class="checkbox-container" style="display: flex; align-items: center; gap: 10px; cursor: pointer; color: var(--text-secondary); font-size: 14px; font-weight: normal; text-transform: none; margin-bottom: 0;">
+<input id="setting-telegram-2fa-enable" type="checkbox" data-ui="settings.security.telegramTwoFaEnable" data-ui-kind="field" data-ui-control="switch"/>
+<span data-i18n="settings_telegram_2fa_enable"></span>
+</label>
+</div>
+</div>
+</div>
+</div>

@@ -13,6 +13,7 @@ from backend.auth import (
     ACTIVE_SESSIONS, CSRF_TOKENS, decoy_response, verify_telegram_webapp, check_auth
 )
 from backend.infra.i18n import t, get_lang
+from backend.infra.runtime import is_https_request
 
 router = APIRouter()
 
@@ -88,7 +89,7 @@ async def get_csrf_token(request: Request):
         
     session_id = request.cookies.get("session_id")
     if not session_id or session_id not in ACTIVE_SESSIONS:
-        return {"success": False, "msg": "No active session"}
+        return {"success": False, "msg": t("auth_no_active_session", lang=get_lang(request), category="backend")}
         
     token = CSRF_TOKENS.get(session_id)
     if not token:
@@ -215,8 +216,7 @@ async def login_api(request: Request, response: Response):
                                     "timestamp": int(time.time()),
                                     "status": "PENDING",
                                     "username": uname,
-                                    "client_ip": client_ip,
-                                    "token": tg_token
+                                    "client_ip": client_ip
                                 }
                                 f.write(json.dumps(log_data) + "\n")
                         except Exception as e:
@@ -287,7 +287,7 @@ async def login_api(request: Request, response: Response):
         csrf_token = secrets.token_hex(16)
         CSRF_TOKENS[session_id] = csrf_token
         
-        is_secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+        is_secure = is_https_request(request)
         response.set_cookie(
             key="session_id", 
             value=session_id, 
@@ -311,7 +311,7 @@ async def telegram_webapp_auth(request: Request, response: Response, payload: di
     lang = get_lang(request)
     init_data = payload.get("initData")
     if not init_data:
-        return JSONResponse(status_code=400, content={"success": False, "msg": "Missing initData"})
+        return JSONResponse(status_code=400, content={"success": False, "msg": t("auth_missing_init_data", lang=lang, category="backend")})
         
     client_ip = request.client.host if request.client else "unknown"
     if not check_rate_limit(client_ip):
@@ -366,7 +366,7 @@ async def telegram_webapp_auth(request: Request, response: Response, payload: di
     csrf_token = secrets.token_hex(16)
     CSRF_TOKENS[session_id] = csrf_token
     
-    is_secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    is_secure = is_https_request(request)
     response.set_cookie(
         key="session_id", 
         value=session_id, 
@@ -390,6 +390,6 @@ async def logout(request: Request, response: Response):
         ACTIVE_SESSIONS.discard(session_id)
         CSRF_TOKENS.pop(session_id, None)
         client_ip = request.client.host if request.client else "unknown"
-    is_secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    is_secure = is_https_request(request)
     response.delete_cookie("session_id", httponly=True, samesite="lax", secure=is_secure)
     return {"success": True}

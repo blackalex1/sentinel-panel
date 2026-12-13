@@ -88,7 +88,10 @@ export function initCustomSelect(selectElement) {
             selectedText.textContent = "";
             return;
         }
-        let selectedIndex = selectElement.selectedIndex;
+        let selectedIndex = options.findIndex(o => String(o.value) === String(selectElement.value));
+        if (selectedIndex < 0) {
+            selectedIndex = selectElement.selectedIndex;
+        }
         if (selectedIndex < 0 || selectedIndex >= options.length) {
             selectedIndex = 0;
         }
@@ -104,6 +107,31 @@ export function initCustomSelect(selectElement) {
             }
         });
     }
+
+    function syncFromSelect(forceRebuild = false) {
+        if (forceRebuild) {
+            buildOptions();
+            return;
+        }
+        const curOpts = Array.from(selectElement.options);
+        const curDivs = dropdown.querySelectorAll(".custom-select-option");
+        if (curOpts.length !== curDivs.length) {
+            buildOptions();
+            return;
+        }
+        const labelsMatch = curOpts.every((opt, idx) => {
+            const labelSpan = curDivs[idx]?.querySelector("span");
+            const optText = (opt.textContent || opt.value || "").trim();
+            return labelSpan && labelSpan.textContent === optText;
+        });
+        if (!labelsMatch) {
+            buildOptions();
+        } else {
+            updateSelectedUI();
+        }
+    }
+
+    selectElement._syncCustomSelect = syncFromSelect;
     
     buildOptions();
     
@@ -145,6 +173,9 @@ export function initCustomSelect(selectElement) {
     selectElement.addEventListener("change", () => {
         updateSelectedUI();
     });
+    selectElement.addEventListener("customselect:sync", () => {
+        syncFromSelect(false);
+    });
 
     if (selectElement.form) {
         selectElement.form.addEventListener("reset", () => {
@@ -170,9 +201,18 @@ export function initCustomSelect(selectElement) {
     container.appendChild(selectElement);
 }
 
+export function syncCustomSelect(selectElement, forceRebuild = false) {
+    if (selectElement && typeof selectElement._syncCustomSelect === "function") {
+        selectElement._syncCustomSelect(forceRebuild);
+    }
+}
+
 export function enhanceAllSelects(parent = document) {
-    const selects = parent.querySelectorAll("select:not([data-custom-select-init])");
-    selects.forEach(sel => initCustomSelect(sel));
+    if (!parent || typeof parent.querySelectorAll !== "function") return;
+    const uninit = parent.querySelectorAll("select:not([data-custom-select-init])");
+    uninit.forEach(sel => initCustomSelect(sel));
+    const existing = parent.querySelectorAll("select[data-custom-select-init]");
+    existing.forEach(sel => syncCustomSelect(sel, false));
 }
 
 export function initCustomSelects(parent = document) {

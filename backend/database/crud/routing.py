@@ -13,6 +13,7 @@ def routing_rule_to_dict(rule: RoutingRule) -> dict:
         "users": json.loads(rule.users) if rule.users else [],
         "domains": json.loads(rule.domains) if rule.domains else [],
         "ips": json.loads(rule.ips) if rule.ips else [],
+        "ports": json.loads(rule.ports) if getattr(rule, "ports", None) else [],
         "protocols": json.loads(rule.protocols) if rule.protocols else [],
         "enable": rule.enable,
         "sort_order": rule.sort_order
@@ -28,7 +29,7 @@ def get_routing_rule_by_id(rule_id: int):
         rule = session.query(RoutingRule).filter_by(id=rule_id).first()
         return routing_rule_to_dict(rule)
 
-def add_routing_rule(remark: str, outbound_tag: str, inbound_tags: list = None, users: list = None, domains: list = None, ips: list = None, protocols: list = None, enable: int = 1, sort_order: int = 0):
+def add_routing_rule(remark: str, outbound_tag: str, inbound_tags: list = None, users: list = None, domains: list = None, ips: list = None, protocols: list = None, enable: int = 1, sort_order: int = 0, ports: list = None):
     with _db_conn.db_session() as session:
         if sort_order == 0:
             max_order = session.query(RoutingRule.sort_order).order_by(RoutingRule.sort_order.desc()).first()
@@ -41,6 +42,7 @@ def add_routing_rule(remark: str, outbound_tag: str, inbound_tags: list = None, 
             users=json.dumps(users or []),
             domains=json.dumps(domains or []),
             ips=json.dumps(ips or []),
+            ports=json.dumps(ports or []),
             protocols=json.dumps(protocols or []),
             enable=enable,
             sort_order=sort_order
@@ -49,7 +51,7 @@ def add_routing_rule(remark: str, outbound_tag: str, inbound_tags: list = None, 
         session.flush()
         return rule.id
 
-def update_routing_rule(rule_id: int, remark: str, outbound_tag: str, inbound_tags: list = None, users: list = None, domains: list = None, ips: list = None, protocols: list = None, enable: int = 1, sort_order: int = None):
+def update_routing_rule(rule_id: int, remark: str, outbound_tag: str, inbound_tags: list = None, users: list = None, domains: list = None, ips: list = None, protocols: list = None, enable: int = 1, sort_order: int = None, ports: list = None):
     with _db_conn.db_session() as session:
         rule = session.query(RoutingRule).filter_by(id=rule_id).first()
         if not rule:
@@ -61,6 +63,8 @@ def update_routing_rule(rule_id: int, remark: str, outbound_tag: str, inbound_ta
         rule.users = json.dumps(users or [])
         rule.domains = json.dumps(domains or [])
         rule.ips = json.dumps(ips or [])
+        if ports is not None:
+            rule.ports = json.dumps(ports)
         rule.protocols = json.dumps(protocols or [])
         rule.enable = enable
         if sort_order is not None:

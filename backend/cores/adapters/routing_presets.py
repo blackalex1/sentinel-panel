@@ -17,6 +17,7 @@ def get_preset_spec(key: str) -> dict:
             "remark": details.get("name", f"Rule {preset_id}"),
             "outbound_tag": out_target,
             "protocols": details.get("protocols", []),
+            "ports": details.get("ports", []),
             "domains": details.get("domains", []),
             "ips": details.get("ips", []),
         }
@@ -33,9 +34,22 @@ def find_quick_rule(session, key: str):
         if rule:
             return rule
 
+    for port in spec.get("ports", []):
+        q = session.query(RoutingRule).filter(RoutingRule.ports.like(f"%{port}%"))
+        if spec.get("protocols"):
+            for proto in spec["protocols"]:
+                q = q.filter(RoutingRule.protocols.like(f"%{proto}%"))
+        rule = q.first()
+        if rule:
+            return rule
+
     for proto in spec.get("protocols", []):
         rule = session.query(RoutingRule).filter(RoutingRule.protocols.like(f"%{proto}%")).first()
         if rule:
+            if spec.get("ports"):
+                existing_ports = json.loads(rule.ports) if getattr(rule, "ports", None) else []
+                if existing_ports != spec["ports"]:
+                    continue
             return rule
 
     for dom in spec.get("domains", []):
@@ -76,6 +90,7 @@ def sync_quick_security_rules(settings_dict: dict):
                     rule.outbound_tag = out_tag
                     rule.domains = json.dumps(spec["domains"])
                     rule.ips = json.dumps(spec["ips"])
+                    rule.ports = json.dumps(spec["ports"])
                     rule.protocols = json.dumps(spec["protocols"])
                     if pid == "ipv6" and rule.sort_order > 3:
                         rule.sort_order = 1
@@ -94,6 +109,7 @@ def sync_quick_security_rules(settings_dict: dict):
                         users="[]",
                         domains=json.dumps(spec["domains"]),
                         ips=json.dumps(spec["ips"]),
+                        ports=json.dumps(spec["ports"]),
                         protocols=json.dumps(spec["protocols"]),
                         enable=1,
                         sort_order=sort_order,

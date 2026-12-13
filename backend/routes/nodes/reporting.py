@@ -1,4 +1,5 @@
 import json
+import re
 import secrets
 import hashlib
 import time
@@ -9,6 +10,7 @@ from fastapi import APIRouter, Request
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from backend.database import db_session
+from backend.infra.i18n import t, get_lang
 from backend.models import Node, NodeJoinCode, ClientStats, Inbound
 
 router = APIRouter()
@@ -34,11 +36,22 @@ class NodeReportRequest(BaseModel):
 @router.post("/api/nodes/register", response_model=NodeRegisterResponse)
 async def register_node(request: Request, body: NodeRegisterRequest):
     import backend.routes.nodes as nodes_facade
+    from backend.database.crud.shared_cache import atomic_increment_shared_cache
     now = int(time.time())
+    client_ip = request.client.host if request.client else "unknown"
+    attempts = atomic_increment_shared_cache(f"node_reg:{client_ip}", 60)
+    if attempts > 15:
+        from backend.alerts.audit import log_action
+        log_action("system", "node_register_rate_limited", target=client_ip, details=f"Blocked node registration flood from {client_ip}")
+        return nodes_facade.decoy_response()
+
     try:
         with db_session() as session:
             join_code = session.query(NodeJoinCode).filter_by(code=body.join_code).first()
             if not join_code or join_code.expires_at < now:
+                return nodes_facade.decoy_response()
+
+            if not re.fullmatch(r"[0-9a-fA-F]{64}", str(body.public_key or "")):
                 return nodes_facade.decoy_response()
                 
             # Valid join code! Consume it
@@ -116,14 +129,33 @@ async def report_incident(request: Request, body: NodeReportRequest):
                 logging.warning(f"[Nodes API] Cryptographic signature check failed for node {node_id}")
                 return nodes_facade.decoy_response()
 
-            # Replay protection: reject reports older than 90 seconds
-            if body.timestamp is not None:
-                age = abs(time.time() - body.timestamp)
-                if age > 90:
-                    logging.warning(f"[Nodes API] Rejected replayed report from node {node_id}: timestamp age {age:.1f}s > 90s")
-                    return nodes_facade.decoy_response()
+            # Replay protection: require fresh timestamp (<= 90s) and single-use incident_id nonce
+            if body.timestamp is None:
+                logging.warning(f"[Nodes API] Rejected report from node {node_id}: missing timestamp field")
+                return nodes_facade.decoy_response()
+
+            now_ts = int(time.time())
+            age = abs(now_ts - body.timestamp)
+            if age > 90:
+                logging.warning(f"[Nodes API] Rejected replayed report from node {node_id}: timestamp age {age:.1f}s > 90s")
+                return nodes_facade.decoy_response()
+
+            incident_id = (body.incident_id or "").strip()
+            if not incident_id:
+                logging.warning(f"[Nodes API] Rejected report from node {node_id}: empty incident_id")
+                return nodes_facade.decoy_response()
+
+            from backend.models import SharedCache
+            nonce_key = f"node_rep:{node_id}:{incident_id}"
+            existing_nonce = session.query(SharedCache).filter_by(key=nonce_key).first()
+            if existing_nonce and (existing_nonce.expires_at is None or existing_nonce.expires_at > now_ts):
+                logging.warning(f"[Nodes API] Rejected replayed incident_id '{incident_id}' from node {node_id}")
+                return nodes_facade.decoy_response()
+            if existing_nonce:
+                existing_nonce.expires_at = now_ts + 120
+                existing_nonce.value = "1"
             else:
-                logging.warning(f"[Nodes API] Report from node {node_id} missing timestamp field — replay protection skipped")
+                session.add(SharedCache(key=nonce_key, value="1", expires_at=now_ts + 120))
                 
             logging.info(f"[Nodes API] Verified report from node {node_id}: {body.action} for client {body.client_email}")
             
@@ -232,7 +264,7 @@ async def report_incident(request: Request, body: NodeReportRequest):
                 except Exception as e:
                     logging.error(f"[Nodes API] Error restarting cores after client_banned report: {e}")
                 
-            return {"status": "success", "message": "Incident resolution report accepted."}
+            return {"status": "success", "message": t("node_incident_accepted", lang=get_lang(request), category="backend")}
     except Exception as e:
         logging.error(f"[Nodes API] Error processing node report: {e}")
         return nodes_facade.decoy_response()

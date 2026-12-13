@@ -1,13 +1,15 @@
+import { ui } from "../../../facade/index.js";
+
 let cpuCircularChart = null;
 let ramCircularChart = null;
 let swapCircularChart = null;
 let diskCircularChart = null;
 
 export function updateChart(cpu, ram, swap, disk) {
-    const cpuCanvas = document.getElementById("cpuCircularChart");
-    const ramCanvas = document.getElementById("ramCircularChart");
-    const swapCanvas = document.getElementById("swapCircularChart");
-    const diskCanvas = document.getElementById("diskCircularChart");
+    const cpuCanvas = ui.el("dashboard.charts.cpuCanvas");
+    const ramCanvas = ui.el("dashboard.charts.ramCanvas");
+    const swapCanvas = ui.el("dashboard.charts.swapCanvas");
+    const diskCanvas = ui.el("dashboard.charts.diskCanvas");
     if (!cpuCanvas || !ramCanvas || !swapCanvas || !diskCanvas) return;
     
     if (!cpuCircularChart && window.Chart) {
@@ -141,27 +143,8 @@ export function updateChart(cpu, ram, swap, disk) {
         diskCircularChart.update();
     }
     
-    const cpuText = document.getElementById("cpu-chart-text");
-    if (cpuText) {
-        cpuText.innerText = `${cpu.toFixed(1)}%`;
-        cpuText.style.color = (cpu >= 90) ? WARNING_COLOR : 'var(--text-primary)';
-    }
-    
-    const ramText = document.getElementById("ram-chart-text");
-    if (ramText) {
-        ramText.innerText = `${ram.toFixed(1)}%`;
-        ramText.style.color = (ram >= 90) ? WARNING_COLOR : 'var(--text-primary)';
-    }
-    
-    const swapText = document.getElementById("swap-chart-text");
-    if (swapText) {
-        swapText.innerText = `${swap.toFixed(1)}%`;
-        swapText.style.color = (swap >= 90) ? WARNING_COLOR : 'var(--text-primary)';
-    }
-    
-    const diskText = document.getElementById("disk-chart-text");
-    if (diskText) {
-        diskText.innerText = `${disk.toFixed(1)}%`;
-        diskText.style.color = (disk >= 90) ? WARNING_COLOR : 'var(--text-primary)';
-    }
+    ui.setState("dashboard.charts.cpuPercentText", cpu >= 90 ? "warning" : "normal", { text: `${cpu.toFixed(1)}%` });
+    ui.setState("dashboard.charts.ramPercentText", ram >= 90 ? "warning" : "normal", { text: `${ram.toFixed(1)}%` });
+    ui.setState("dashboard.charts.swapPercentText", swap >= 90 ? "warning" : "normal", { text: `${swap.toFixed(1)}%` });
+    ui.setState("dashboard.charts.diskPercentText", disk >= 90 ? "warning" : "normal", { text: `${disk.toFixed(1)}%` });
 }

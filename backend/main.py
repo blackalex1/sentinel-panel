@@ -18,7 +18,7 @@ from backend.cores.xray import start_xray, stop_xray, query_traffic_stats
 from backend.cores.hysteria import start_hysteria, stop_hysteria, query_hysteria_traffic
 from backend.cores.singbox import start_singbox, stop_singbox, query_singbox_traffic
 from backend.infra.api import router
-from backend.auth import decoy_response, handle_decoy_route, DecoyException
+from backend.auth import decoy_response, handle_decoy_route, DecoyException, render_decoy_error, RawDropResponse
 
 # Настройка логирования — уровень берётся из config/.env (LOG_LEVEL=INFO по умолчанию)
 _log_level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
@@ -80,7 +80,7 @@ async def sync_session_events_loop():
                                 tx, rx = get_user_traffic_from_db(email)
                                 details_dict = {"username": email, "tx": tx, "rx": rx}
                                 if action_type == "disconnect":
-                                    details_dict["duration"] = ev.get("duration", "несколько секунд")
+                                    details_dict["duration"] = ev.get("duration", t("duration_a_few_seconds", lang=get_lang(), category="backend"))
                                 logging.info(f"[SessionTracker Sync] Recording AuditLog: action={action}, target={ip}, user={email}")
                                 log_action(
                                     username="system",
@@ -221,7 +221,7 @@ async def lifespan(app: FastAPI):
         from backend.infra.host_client import host_client
         from backend.routes.system.warp import sync_warp_outbound_state
         status = host_client.send_command("get_warp_status", timeout=15.0)
-        if isinstance(status, dict) and "connected" in status:
+        if isinstance(status, dict) and "connected" in status and not status.get("agent_unavailable"):
             sync_warp_outbound_state(status["connected"])
     except Exception as e:
         logging.error(f"Failed to perform startup WARP status sync: {e}")
@@ -229,13 +229,17 @@ async def lifespan(app: FastAPI):
     # Генерация дефолтных самоподписанных сертификатов при старте
     try:
         from backend.ssl.utils import generate_default_self_signed_cert
+        from backend.ssl.inbound_certs import cleanup_orphan_inbound_certs
         generate_default_self_signed_cert()
+        cleanup_orphan_inbound_certs()
     except Exception as e:
         logging.error(f"Failed to generate default self-signed certificate: {e}")
         
     # Загрузка словарей локализации
-    from backend.infra.i18n import load_translations
+    from backend.infra.i18n import load_translations, get_lang
+    from backend.sentinel_core_bridge.routing import set_core_language
     load_translations()
+    set_core_language(get_lang())
     
     # Запуск Xray, Hysteria 2 и sing-box
     start_xray()
@@ -276,11 +280,32 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+def _wants_html_error(request: Request) -> bool:
+    """Return True when an HTTP error should render a styled HTML error page for browser navigation."""
+    path = request.url.path or "/"
+    if path.startswith(("/api/", "/panel/api/", "/.well-known/")) or path in ("/login", "/csrf-token"):
+        return False
+    accept = request.headers.get("accept", "").lower()
+    html_idx = accept.find("text/html")
+    if html_idx == -1:
+        html_idx = accept.find("application/xhtml+xml")
+    if html_idx == -1:
+        return False
+    json_idx = accept.find("application/json")
+    return json_idx == -1 or html_idx <= json_idx
+
+
 @app.exception_handler(StarletteHTTPException)
 async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
     if exc.status_code in (404, 405):
         path = request.url.path.lstrip("/")
         return await handle_decoy_route(request, path)
+    if _wants_html_error(request):
+        from backend.auth import check_auth
+        from backend.database import get_setting
+        if get_setting("decoy_type", "none") == "drop" and not check_auth(request):
+            return RawDropResponse()
+        return render_decoy_error(request, exc.status_code)
     return JSONResponse(
         status_code=exc.status_code,
         content={"detail": exc.detail}
@@ -303,68 +328,192 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={"detail": exc.errors()}
     )
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logging.exception("Unhandled server exception on %s %s", request.method, request.url.path)
+    from backend.auth import check_auth
+    from backend.database import get_setting
+    if get_setting("decoy_type", "none") == "drop" and not check_auth(request):
+        return RawDropResponse()
+    if _wants_html_error(request):
+        return render_decoy_error(request, 500)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal Server Error"}
+    )
 
 
 
-# Настройка CORS
-# В продакшене фронтенд раздается на том же хосте/порту, что и API, поэтому CORS не требуется.
-# Для разработки (например, с Vite на порту 5173) разрешаем локальные хосты.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)  # nosec B104
 
-# Подключение сжатия Gzip для ответов API
+# Подключение сжатия Gzip для ответов API (фронтенд раздаётся с того же origin, CORS для Vite dev-сервера не требуется)
 from fastapi.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
-# Middleware для правильного кэширования статики и отключения кэша для HTML
-@app.middleware("http")
-async def add_no_cache_headers(request: Request, call_next):
-    try:
-        response = await call_next(request)
-    except Exception as exc:
-        if "No response returned" in str(exc):
-            from backend.auth.decoy import RawDropResponse
-            return RawDropResponse()
-        raise exc
+MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB default cap against body-flood DoS
+MAX_BACKUP_UPLOAD_BYTES = 32 * 1024 * 1024  # 32 MiB cap for encrypted backup restores
 
-    path = request.url.path
-    if path.startswith(f"/{settings.PANEL_SECRET_PATH}"):
+
+class _PayloadTooLargeError(Exception):
+    pass
+
+
+def _apply_security_headers(headers, path: str, status_code: int = 200) -> None:
+    secret = settings.PANEL_SECRET_PATH.strip("/")
+    is_secret_path = path == f"/{secret}" or path.startswith(f"/{secret}/")
+    if is_secret_path and status_code < 400:
         clean_path = path.rstrip("/")
-        if clean_path.endswith(f"/{settings.PANEL_SECRET_PATH}") or clean_path.endswith(".html"):
-            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-            response.headers["Pragma"] = "no-cache"
-            response.headers["Expires"] = "0"
-        elif any(clean_path.endswith(ext) for ext in (".js", ".css", ".svg", ".png", ".jpg", ".woff2", ".woff", ".ttf", ".ico")):
-            response.headers["Cache-Control"] = "private, max-age=86400"
+        if clean_path.endswith(f"/{secret}") or clean_path.endswith(".html"):
+            headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            headers["Pragma"] = "no-cache"
+            headers["Expires"] = "0"
+        elif any(clean_path.endswith(ext) for ext in (".js", ".css")):
+            headers["Cache-Control"] = "no-cache"
+            for stale_hdr in ("pragma", "expires"):
+                if stale_hdr in headers:
+                    del headers[stale_hdr]
+        elif any(clean_path.endswith(ext) for ext in (".svg", ".png", ".jpg", ".woff2", ".woff", ".ttf", ".ico")):
+            headers["Cache-Control"] = "private, max-age=300"
+            for stale_hdr in ("pragma", "expires"):
+                if stale_hdr in headers:
+                    del headers[stale_hdr]
 
     # Mask real server technology — replace uvicorn header with nginx decoy on all responses
-    response.headers["Server"] = "nginx/1.24.0 (Ubuntu)"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' https://telegram.org https://web.telegram.org; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' data: https://fonts.gstatic.com; "
-        "img-src 'self' data: blob:; "
-        "connect-src 'self' ws: wss:; "
-        "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org;"
-    )
-    try:
-        del response.headers["x-powered-by"]
-    except (KeyError, Exception):
-        pass
-    return response
+    headers["Server"] = "nginx/1.24.0 (Ubuntu)"
+    headers["X-Content-Type-Options"] = "nosniff"
+    headers["X-Frame-Options"] = "SAMEORIGIN"
+    headers["X-Permitted-Cross-Domain-Policies"] = "none"
+    headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    clean_req_path = path.split("?", 1)[0].lower()
+    if is_secret_path and status_code < 400:
+        headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' https://telegram.org https://web.telegram.org; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
+            "img-src 'self' data: blob:; "
+            "connect-src 'self' ws: wss:; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
+            "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org;"
+        )
+    elif clean_req_path.endswith((".svg", ".svgz", ".xml", ".xhtml", ".xht", ".xsl", ".xslt", ".mhtml", ".mht", ".hta", ".swf")):
+        # Neutralize inline scripts inside static vector/XML assets if navigated directly
+        headers["Content-Security-Policy"] = (
+            "sandbox; "
+            "default-src 'none'; "
+            "script-src 'none'; "
+            "object-src 'none'; "
+            "style-src 'unsafe-inline'; "
+            "img-src 'self' data:; "
+            "base-uri 'none'; "
+            "frame-ancestors 'none';"
+        )
+    else:
+        headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
+            "img-src 'self' data: blob:; "
+            "connect-src 'self'; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
+            "frame-ancestors 'self';"
+        )
+    if "x-powered-by" in headers:
+        del headers["x-powered-by"]
+
+
+# Middleware для правильного кэширования статики, отключения кэша для HTML, заголовков безопасности и защиты от переполнения тела
+# Реализовано как чистый ASGI middleware чтобы RawDropResponse (decoy_type=drop) не вызывал повторную задержку в BaseHTTPMiddleware.
+class SecurityHeadersMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        method = str(scope.get("method", "GET")).upper()
+        max_bytes = MAX_BACKUP_UPLOAD_BYTES if path == "/api/system/backup/upload" else MAX_REQUEST_BODY_BYTES
+
+        raw_headers = scope.get("headers") or []
+        content_length_raw = None
+        for hk, hv in raw_headers:
+            if hk.lower() == b"content-length":
+                content_length_raw = hv.decode("latin-1", errors="ignore").strip()
+                break
+
+        if content_length_raw is not None:
+            try:
+                content_length = int(content_length_raw)
+                if content_length < 0:
+                    raise ValueError("negative Content-Length")
+            except ValueError:
+                resp = JSONResponse({"detail": "Invalid Content-Length header"}, status_code=400)
+                _apply_security_headers(resp.headers, path, 400)
+                await resp(scope, receive, send)
+                return
+            if content_length > max_bytes:
+                resp = JSONResponse({"detail": "Payload Too Large"}, status_code=413)
+                _apply_security_headers(resp.headers, path, 413)
+                await resp(scope, receive, send)
+                return
+
+        response_started = False
+        too_large = False
+        payload_too_large_sent = False
+
+        async def _send_413():
+            nonlocal payload_too_large_sent, response_started
+            if payload_too_large_sent:
+                return
+            payload_too_large_sent = True
+            response_started = True
+            resp = JSONResponse({"detail": "Payload Too Large"}, status_code=413)
+            _apply_security_headers(resp.headers, path, 413)
+            await resp(scope, receive, send)
+
+        async def send_wrapper(message):
+            nonlocal response_started
+            if too_large:
+                if not payload_too_large_sent and not response_started:
+                    await _send_413()
+                return
+            if message["type"] == "http.response.start":
+                response_started = True
+                from starlette.datastructures import MutableHeaders
+                headers = MutableHeaders(scope=message)
+                _apply_security_headers(headers, path, message.get("status", 200))
+            await send(message)
+
+        wrapped_receive = receive
+        if receive is not None and method in ("POST", "PUT", "PATCH", "DELETE"):
+            received_bytes = 0
+
+            async def limited_receive():
+                nonlocal received_bytes, too_large
+                msg = await receive()
+                if msg.get("type") == "http.request":
+                    received_bytes += len(msg.get("body", b""))
+                    if received_bytes > max_bytes:
+                        too_large = True
+                        raise _PayloadTooLargeError()
+                return msg
+
+            wrapped_receive = limited_receive
+
+        try:
+            await self.app(scope, wrapped_receive, send_wrapper)
+        except _PayloadTooLargeError:
+            if not response_started and not payload_too_large_sent:
+                await _send_413()
+
+app.add_middleware(SecurityHeadersMiddleware)
 
 # Подключаем API роутер
 app.include_router(router)
@@ -384,52 +533,66 @@ async def get_decoy_root(request: Request):
 
 # Подключаем фронтенд-статику по секретному пути
 frontend_dir = BASE_DIR / "frontend"
-dist_react_dir = BASE_DIR / "dist-react"
-primary_dir = dist_react_dir if dist_react_dir.exists() else frontend_dir
 
 class AuthenticatedStaticFiles(StaticFiles):
     async def get_response(self, path: str, scope) -> Response:
-        norm_path = path.replace("\\", "/").lstrip("/")
-        
-        # Ручная обработка пути /react для обратной совместимости
-        if norm_path == "react" or norm_path.startswith("react/"):
-            rel_react_path = norm_path[5:].lstrip("/") if norm_path.startswith("react/") else (norm_path[5:] if norm_path.startswith("react") else "")
-            if rel_react_path == "" or rel_react_path == "index.html":
-                target_file = dist_react_dir / "index.html"
-            else:
-                target_file = dist_react_dir / rel_react_path
-            
-            if target_file.exists() and target_file.is_file():
-                from starlette.responses import FileResponse
-                res = FileResponse(str(target_file))
-                if target_file.name == "index.html":
-                    res.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-                return res
-            elif (dist_react_dir / "index.html").exists():
-                from starlette.responses import FileResponse
-                res = FileResponse(str(dist_react_dir / "index.html"))
-                res.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-                return res
+        import posixpath
+        import re
 
-        is_component = norm_path.startswith("components/")
-        is_private_js = "js/" in norm_path and any(x in norm_path for x in (
+        raw_norm = re.sub(r"/+", "/", path.replace("\\", "/")).lstrip("/")
+        if "\x00" in raw_norm or ".." in raw_norm.split("/"):
+            from backend.auth import decoy_response
+            return decoy_response()
+
+        norm_path = posixpath.normpath(raw_norm) if raw_norm else ""
+        if norm_path.startswith("../") or norm_path == "..":
+            from backend.auth import decoy_response
+            return decoy_response()
+        norm_lower = norm_path.lower()
+
+        is_component = norm_lower.startswith("components/")
+        is_theme_private = norm_lower.startswith("themes/") and (
+            bool(re.match(r"^themes/[^/]+/components(?:/|$)", norm_lower))
+            or norm_lower.endswith(".html")
+            or norm_lower.endswith(".md")
+            or norm_lower.endswith(".json")
+            or norm_lower.endswith(".map")
+            or norm_lower.endswith(".py")
+            or "/." in f"/{norm_lower}"
+        )
+        is_private_js = "js/" in norm_lower and any(x in norm_lower for x in (
             "panel-main.js", "dashboard.js", "hysteria.js", "routing.js", 
             "inbound-modal.js", "clients.js", "modules/"
         ))
         
-        if is_component or is_private_js:
+        if is_component or is_theme_private or is_private_js:
             from backend.auth import check_auth, decoy_response
             req = Request(scope)
             if not check_auth(req):
                 return decoy_response()
-        
+
+        # Override entrypoint index.html when active custom theme provides one
+        if norm_lower in ("", ".", "index.html"):
+            from backend.infra.themes import resolve_theme_id, get_theme_index_path
+            req = Request(scope)
+            requested_theme = req.query_params.get("theme") or req.cookies.get("sentinel_ui_theme")
+            theme_id = resolve_theme_id(requested_theme)
+            custom_index = get_theme_index_path(theme_id)
+            if custom_index:
+                from starlette.responses import FileResponse
+                res = FileResponse(str(custom_index))
+                res.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+                res.headers["Pragma"] = "no-cache"
+                res.headers["Expires"] = "0"
+                return res
+
         response = await super().get_response(path, scope)
-        
-        # Prevent any caching of frontend assets during active development and updates
-        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
-            
+
+        if norm_lower.endswith(".html"):
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+
         return response
 
 if frontend_dir.exists():
@@ -451,6 +614,10 @@ async def catch_all(request: Request, path_name: str):
 
 if __name__ == "__main__":
     import uvicorn
+    from backend.infra.nginx_stealth import (
+        create_nginx_ssl_context,
+        get_nginx_http_protocol_class,
+    )
     from backend.infra.runtime import (
         is_restart_requested,
         is_running_in_docker,
@@ -469,6 +636,7 @@ if __name__ == "__main__":
 
     ssl_key = str(SSL_KEY_PATH) if SSL_KEY_PATH.exists() else None
     ssl_cert = str(SSL_CERT_PATH) if SSL_CERT_PATH.exists() else None
+    nginx_http_cls = get_nginx_http_protocol_class()
 
     if ssl_key and ssl_cert:
         logging.info(f"Starting HTTPS server on port {settings.PANEL_PORT}...")
@@ -478,13 +646,24 @@ if __name__ == "__main__":
             port=settings.PANEL_PORT,
             ssl_keyfile=ssl_key,
             ssl_certfile=ssl_cert,
+            ssl_context_factory=create_nginx_ssl_context,
+            http=nginx_http_cls,
             server_header=False,
+            forwarded_allow_ips="127.0.0.1",
             reload=False
         )  # nosec B104
     else:
         logging.warning("SSL certificates not found. Starting HTTP server...")
         logging.info(f"Starting server on port {settings.PANEL_PORT}...")
-        uvicorn.run("backend.main:app", host="0.0.0.0", port=settings.PANEL_PORT, server_header=False, reload=False)  # nosec B104
+        uvicorn.run(
+            "backend.main:app",
+            host="0.0.0.0",
+            port=settings.PANEL_PORT,
+            http=nginx_http_cls,
+            server_header=False,
+            forwarded_allow_ips="127.0.0.1",
+            reload=False,
+        )  # nosec B104
 
     if is_restart_requested() and not is_running_in_docker():
         logging.info("Panel restart requested on bare-metal host; replacing process via execv...")

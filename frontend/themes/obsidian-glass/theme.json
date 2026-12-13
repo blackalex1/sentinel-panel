@@ -1,0 +1,18 @@
+{
+  "id": "obsidian-glass",
+  "name": "Obsidian Glass",
+  "name_i18n": {
+    "ru": "Obsidian Glass (Обсидиан)",
+    "en": "Obsidian Glass"
+  },
+  "description": "Dark obsidian glassmorphism theme with a subtle background grid and redesigned interface.",
+  "description_i18n": {
+    "ru": "Тёмная тема с обсидиановым стеклом, фоновой сеткой и полностью обновлённым интерфейсом.",
+    "en": "Dark obsidian glassmorphism theme with a subtle background grid and redesigned interface."
+  },
+  "mode": "full",
+  "replaceDefaultStyles": true,
+  "stylesheets": [
+    "themes/obsidian-glass/css/theme.css"
+  ]
+}

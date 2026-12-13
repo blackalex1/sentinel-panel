@@ -1,11 +1,12 @@
 import { apiFetch } from "../../api.js";
 import { showToast } from "../../ui.js";
 import { t } from "../../i18n.js";
+import { ui } from "../../../facade/index.js";
 
 let trafficChartInstance = null;
 
 export async function showClientTrafficChart(email) {
-    const container = document.getElementById("client-traffic-chart-container");
+    const container = ui.el("clientsModal.trafficChartContainer");
     if (!container) return;
     
     // Fetch traffic data from the API
@@ -15,7 +16,7 @@ export async function showClientTrafficChart(email) {
         return;
     }
     
-    container.style.display = "block";
+    ui.show("clientsModal.trafficChartContainer", { display: "block" });
     
     const records = res.obj || [];
     const labels = records.map(r => r.date);
@@ -23,7 +24,9 @@ export async function showClientTrafficChart(email) {
     const uploadData = records.map(r => r.up / (1024 * 1024 * 1024));
     const downloadData = records.map(r => r.down / (1024 * 1024 * 1024));
     
-    const ctx = document.getElementById("client-traffic-canvas").getContext("2d");
+    const canvas = ui.el("clientsModal.trafficCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
     
     if (trafficChartInstance) {
         trafficChartInstance.destroy();
@@ -86,13 +89,9 @@ export async function showClientTrafficChart(email) {
 
 // Register close button for the traffic chart
 document.addEventListener("DOMContentLoaded", () => {
-    const btnCloseChart = document.getElementById("btn-close-traffic-chart");
-    if (btnCloseChart) {
-        btnCloseChart.addEventListener("click", () => {
-            const container = document.getElementById("client-traffic-chart-container");
-            if (container) container.style.display = "none";
-        });
-    }
+    ui.on("clientsModal.closeTrafficChartBtn", "click", () => {
+        ui.hide("clientsModal.trafficChartContainer");
+    });
 });
 
 // Bind to window scope for compatibility

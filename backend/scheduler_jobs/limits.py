@@ -49,6 +49,34 @@ def sync_active_ips_from_core():
     except Exception as e:
         logging.debug(f"[Scheduler] Error syncing active IPs from core: {e}")
 
+    # 2. Hydrate SharedCache active_ips:<email> entries for multi-worker consistency
+    try:
+        import json as _json
+        from backend.database import db_session
+        from backend.models import SharedCache
+        now_int = int(now_ts)
+        with db_session() as session:
+            rows = session.query(SharedCache).filter(
+                SharedCache.key.like("active_ips:%"),
+                (SharedCache.expires_at.is_(None) | (SharedCache.expires_at > now_int)),
+            ).all()
+            for row in rows:
+                em = row.key[len("active_ips:"):]
+                if not em or not row.value:
+                    continue
+                try:
+                    ip_dict = _json.loads(row.value)
+                    if isinstance(ip_dict, dict):
+                        for s_ip, s_ts in ip_dict.items():
+                            if isinstance(s_ts, (int, float)) and s_ts >= cutoff_ts:
+                                ACTIVE_IP_CACHE.setdefault(em, {})
+                                if s_ts > ACTIVE_IP_CACHE[em].get(s_ip, 0):
+                                    ACTIVE_IP_CACHE[em][s_ip] = s_ts
+                except Exception:
+                    continue
+    except Exception as e:
+        logging.debug(f"[Scheduler] Error hydrating active IPs from SharedCache: {e}")
+
 # Backward-compatibility aliases for scheduler exports
 parse_recent_xray_ips = sync_active_ips_from_core
 parse_recent_singbox_ips = sync_active_ips_from_core
@@ -130,20 +158,13 @@ def enforce_client_limits_and_rules(remove_client_fn=None, kick_hysteria_fn=None
                 need_config_update = True
                 
                 try:
-                    from backend.sentinel_core_bridge import kick_client
-                    kick_client(c.email)
-                except Exception:
-                    pass
-
-                try:
-                    if inbound.protocol == "hysteria2":
-                        if kick_hysteria_fn is None:
-                            from backend.cores.hysteria import kick_client_hysteria_api as kick_hysteria_fn
+                    if inbound.protocol == "hysteria2" and kick_hysteria_fn is not None:
                         kick_hysteria_fn(inbound.id, c.email)
-                    else:
-                        if remove_client_fn is None:
-                            from backend.cores.xray import remove_client_api as remove_client_fn
+                    elif inbound.protocol != "hysteria2" and remove_client_fn is not None:
                         remove_client_fn(inbound.id, c.email)
+                    else:
+                        from backend.sentinel_core_bridge import kick_client
+                        kick_client(c.email)
                 except Exception:
                     pass
 

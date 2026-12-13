@@ -1,0 +1,21 @@
+{% extends "_error_layout.html" %}
+{% block page_title %}503 Service Unavailable{% endblock %}
+{% block accent_theme %}cyan{% endblock %}
+{% block badge_label %}HTTP 503 &bull; MAINTENANCE WINDOW{% endblock %}
+{% block status_tag %}CLUSTER AVAILABILITY // 503{% endblock %}
+{% block headline %}Service Temporarily Unavailable{% endblock %}
+{% block lead %}This node is currently executing scheduled infrastructure maintenance or protective capacity shedding.{% endblock %}
+{% block illustration %}
+<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="3"/>
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+</svg>
+{% endblock %}
+{% block guidance_items %}
+<li>Planned infrastructure upgrades typically complete within a few minutes with zero data loss.</li>
+<li>Retry automatically after a brief delay or monitor cluster recovery via our support desk.</li>
+<li>Reference ID <strong>{{ edge_ref }}</strong> identifies this edge PoP maintenance window.</li>
+{% endblock %}
+{% block extra_actions %}
+<button type="button" class="btn btn-ghost" id="btn-retry-page">Retry Request</button>
+{% endblock %}

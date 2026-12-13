@@ -1,37 +1,30 @@
-import base64
-import os
-from cryptography.fernet import Fernet
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-from cryptography.hazmat.primitives import hashes
+from backend.sentinel_core_bridge import decrypt_payload, encrypt_payload
 
-def get_fernet_key(password: str, salt: bytes) -> bytes:
-    """Derive a Fernet-compatible key using PBKDF2HMAC."""
-    kdf = PBKDF2HMAC(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=salt,
-        iterations=100000
-    )
-    return base64.urlsafe_b64encode(kdf.derive(password.encode("utf-8")))
+ENCRYPTED_PREFIX = "enc:v2:aes-gcm:"
+
+
+def is_encrypted_backup(payload: str) -> bool:
+    """Returns True when payload carries sentinel-core AEAD v2 prefix."""
+    return isinstance(payload, str) and payload.startswith(ENCRYPTED_PREFIX)
+
 
 def encrypt_data(data: str, password: str) -> str:
-    """Encrypt data using AES-256 (Fernet) with a derived key."""
-    salt = os.urandom(16)
-    key = get_fernet_key(password, salt)
-    f = Fernet(key)
-    encrypted = f.encrypt(data.encode("utf-8"))
-    return f"enc1:{salt.hex()}:{encrypted.decode('utf-8')}"
+    """Encrypts backup payload using Go sentinel-core AES-256-GCM AEAD + PBKDF2."""
+    if not password:
+        raise ValueError("backup_password_required")
+    encrypted = encrypt_payload(data, password)
+    if not is_encrypted_backup(encrypted):
+        raise RuntimeError("sentinel-core encryption failed")
+    return encrypted
+
 
 def decrypt_data(encrypted_str: str, password: str) -> str:
-    """Decrypt data using AES-256 (Fernet) with a derived key."""
-    if not encrypted_str.startswith("enc1:"):
+    """Decrypts backup payload encrypted by Go sentinel-core AEAD."""
+    if not is_encrypted_backup(encrypted_str):
         raise ValueError("backup_unsupported_encryption_format")
-    parts = encrypted_str.split(":")
-    if len(parts) != 3:
+    if not password:
+        raise ValueError("backup_password_required")
+    plaintext = decrypt_payload(encrypted_str, password)
+    if not plaintext:
         raise ValueError("backup_invalid_encrypted_data")
-    salt = bytes.fromhex(parts[1])
-    ciphertext = parts[2].encode("utf-8")
-    key = get_fernet_key(password, salt)
-    f = Fernet(key)
-    decrypted = f.decrypt(ciphertext)
-    return decrypted.decode("utf-8")
+    return plaintext

@@ -151,3 +151,321 @@ console.log("ESM_OK");
     )
     assert res.returncode == 0, f"Node ESM check failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
     assert "ESM_OK" in res.stdout
+
+
+def test_outbound_link_importer_updates_protocol_engine_and_custom_select():
+    """Verify pasting hysteria2://, tuic://, and vless:// updates engine, protocol options, and visible customSelect trigger."""
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node binary not available")
+
+    modal_mgr_url = (FRONTEND_JS_DIR / "modules" / "routing" / "outbound" / "modal_manager.js").resolve().as_uri()
+    link_imp_url = (FRONTEND_JS_DIR / "modules" / "routing" / "outbound" / "handlers" / "link_importer.js").resolve().as_uri()
+
+    script = f"""
+class MockNode {{
+  constructor(tagName = "div", attrs = {{}}) {{
+    this.tagName = tagName.toUpperCase();
+    this.attributes = {{ ...attrs }};
+    this.dataset = {{}};
+    this.style = {{}};
+    this.children = [];
+    this.parentNode = null;
+    this.parentElement = null;
+    this.listeners = {{}};
+    this._value = "";
+    this._text = "";
+    this._classes = new Set();
+    this.disabled = false;
+    this.checked = false;
+    const cls = this._classes;
+    this.classList = {{
+      add: (...c) => c.forEach((x) => cls.add(x)),
+      remove: (...c) => c.forEach((x) => cls.delete(x)),
+      contains: (c) => cls.has(c),
+    }};
+    if (attrs.class) this.className = attrs.class;
+  }}
+  set className(val) {{
+    this._classes = new Set(String(val || "").split(/\\s+/).filter(Boolean));
+    this.attributes.class = val;
+  }}
+  get className() {{ return Array.from(this._classes).join(" "); }}
+  setAttribute(k, v) {{
+    this.attributes[k] = String(v);
+    if (k === "id") this.id = String(v);
+    if (k === "class") this.className = String(v);
+  }}
+  getAttribute(k) {{ return this.attributes[k] ?? null; }}
+  hasAttribute(k) {{ return k in this.attributes; }}
+  removeAttribute(k) {{ delete this.attributes[k]; }}
+  set innerHTML(html) {{
+    this.children = [];
+    this._text = "";
+    if (!html) return;
+    const optRe = /<option[^>]*value="([^"]*)"[^>]*>([^<]*)<\\/option>/gi;
+    let m;
+    while ((m = optRe.exec(html)) !== null) {{
+      const o = new MockNode("option");
+      o.value = m[1];
+      o.textContent = m[2];
+      this.appendChild(o);
+    }}
+  }}
+  get innerHTML() {{ return ""; }}
+  set textContent(v) {{ this._text = String(v ?? ""); }}
+  get textContent() {{
+    if (this._text) return this._text;
+    return this.children.map((c) => c.textContent).join("");
+  }}
+  set innerText(v) {{ this.textContent = v; }}
+  get innerText() {{ return this.textContent; }}
+  get options() {{ return this.children.filter((c) => c.tagName === "OPTION"); }}
+  get selectedIndex() {{
+    if (this.tagName !== "SELECT") return -1;
+    const idx = this.options.findIndex((o) => String(o.value) === String(this._value));
+    return idx >= 0 ? idx : (this.options.length > 0 ? 0 : -1);
+  }}
+  set selectedIndex(idx) {{
+    const opts = this.options;
+    if (opts[idx]) this._value = opts[idx].value;
+  }}
+  get value() {{
+    if (this.tagName === "SELECT") {{
+      const opts = this.options;
+      if (opts.some((o) => String(o.value) === String(this._value))) return this._value;
+      return opts.length > 0 ? opts[0].value : "";
+    }}
+    return this._value;
+  }}
+  set value(v) {{
+    const s = String(v ?? "");
+    if (this.tagName === "SELECT") {{
+      const opts = this.options;
+      if (opts.some((o) => String(o.value) === s)) {{
+        this._value = s;
+      }} else if (opts.length === 0) {{
+        this._value = "";
+      }}
+    }} else {{
+      this._value = s;
+    }}
+  }}
+  appendChild(child) {{
+    if (child.parentNode && child.parentNode !== this) {{
+      child.parentNode.children = child.parentNode.children.filter((c) => c !== child);
+    }}
+    child.parentNode = this;
+    child.parentElement = this;
+    this.children.push(child);
+    if (this.tagName === "SELECT" && child.tagName === "OPTION" && this._value === "") {{
+      this._value = child.value;
+    }}
+    return child;
+  }}
+  insertBefore(newChild, refChild) {{
+    const idx = this.children.indexOf(refChild);
+    newChild.parentNode = this;
+    newChild.parentElement = this;
+    if (idx >= 0) this.children.splice(idx, 0, newChild);
+    else this.children.push(newChild);
+    return newChild;
+  }}
+  addEventListener(type, fn) {{ (this.listeners[type] ||= []).push(fn); }}
+  dispatchEvent(ev) {{
+    const list = this.listeners[ev.type] || [];
+    for (const fn of list) fn({{ target: this, currentTarget: this, type: ev.type, preventDefault() {{}}, stopPropagation() {{}} }});
+    if (ev.type === "change" && typeof this.onchange === "function") {{
+      this.onchange({{ target: this }});
+    }}
+    return true;
+  }}
+  matches(sel) {{
+    if (sel.includes(":not([data-custom-select-init])")) {{
+      return this.tagName === "SELECT" && !this.dataset.customSelectInit;
+    }}
+    if (sel === "select[data-custom-select-init]") {{
+      return this.tagName === "SELECT" && Boolean(this.dataset.customSelectInit);
+    }}
+    if (sel.startsWith(".")) return this._classes.has(sel.slice(1));
+    const du = sel.match(/^\\[data-ui="([^"]+)"\\]$/);
+    if (du) return this.attributes["data-ui"] === du[1];
+    return this.tagName.toLowerCase() === sel.toLowerCase();
+  }}
+  _collectAll(out = []) {{
+    for (const c of this.children) {{
+      out.push(c);
+      c._collectAll(out);
+    }}
+    return out;
+  }}
+  querySelectorAll(sel) {{
+    return this._collectAll().filter((n) => n.matches(sel));
+  }}
+  querySelector(sel) {{
+    return this.querySelectorAll(sel)[0] || null;
+  }}
+  closest() {{ return null; }}
+}}
+
+const root = new MockNode("div", {{ id: "outbound-modal", "data-ui": "outboundModal.root" }});
+const titleEl = new MockNode("h3", {{ id: "outbound-modal-title", "data-ui": "outboundModal.title" }});
+const formEl = new MockNode("form", {{ id: "outbound-form", "data-ui": "outboundModal.form" }});
+formEl.reset = () => {{}};
+const idEl = new MockNode("input", {{ id: "ob-id", "data-ui": "outboundModal.id" }});
+const importEl = new MockNode("input", {{ id: "ob-import-link", "data-ui": "outboundModal.importLink" }});
+const pasteBtnEl = new MockNode("button", {{ id: "ob-paste-link-btn", "data-ui": "outboundModal.pasteLinkBtn" }});
+importEl.focus = () => {{}};
+const protoRow = new MockNode("div");
+const protoSel = new MockNode("select", {{ id: "ob-protocol", "data-ui": "outboundModal.protocol" }});
+protoRow.appendChild(protoSel);
+const engRow = new MockNode("div");
+const engSel = new MockNode("select", {{ id: "ob-engine", "data-ui": "outboundModal.engine" }});
+engRow.appendChild(engSel);
+const tabsEl = new MockNode("div", {{ id: "outbound-modal-tabs", "data-ui": "outboundModal.tabsContainer" }});
+const schemaEl = new MockNode("div", {{ id: "outbound-schema-container", "data-ui": "outboundModal.schemaContainer" }});
+const fbSel = new MockNode("select", {{ id: "ob-fallback", "data-ui": "outboundModal.fallbackOutbound" }});
+const toastMsgs = [];
+
+formEl.appendChild(idEl);
+formEl.appendChild(importEl);
+formEl.appendChild(pasteBtnEl);
+formEl.appendChild(protoRow);
+formEl.appendChild(engRow);
+formEl.appendChild(tabsEl);
+formEl.appendChild(schemaEl);
+formEl.appendChild(fbSel);
+root.appendChild(titleEl);
+root.appendChild(formEl);
+
+globalThis.window = {{
+  innerHeight: 900,
+  location: {{ pathname: "/ui_test/", search: "" }},
+  addEventListener() {{}},
+  dispatchEvent() {{}},
+}};
+globalThis.localStorage = {{ getItem() {{ return "ru"; }}, setItem() {{}} }};
+globalThis.Event = class Event {{ constructor(type, opts) {{ this.type = type; this.opts = opts; }} }};
+globalThis.CustomEvent = class CustomEvent {{ constructor(type, opts) {{ this.type = type; this.detail = opts?.detail; }} }};
+globalThis.MutationObserver = class MutationObserver {{ observe() {{}} disconnect() {{}} }};
+globalThis.document = {{
+  cookie: "",
+  body: root,
+  addEventListener() {{}},
+  removeEventListener() {{}},
+  createElement(tag) {{ return new MockNode(tag); }},
+  getElementById(id) {{ return root._collectAll().find((n) => n.id === id) || null; }},
+  querySelector(sel) {{
+    if (root.matches(sel)) return root;
+    return root.querySelector(sel);
+  }},
+  querySelectorAll(sel) {{
+    const res = [];
+    if (root.matches(sel)) res.push(root);
+    return res.concat(root.querySelectorAll(sel));
+  }},
+}};
+
+const mockSchema = {{
+  engines: [
+    {{ id: "xray-core", name: "Xray Core" }},
+    {{ id: "sing-box", name: "Sing-box" }},
+    {{ id: "hysteria2", name: "Hysteria 2" }},
+  ],
+  outboundProtocols: {{
+    vless: {{ displayName: "VLESS", supportedEngines: ["xray-core", "sing-box"], tabDefinitions: [] }},
+    hysteria2: {{ displayName: "Hysteria 2", supportedEngines: ["xray-core", "sing-box", "hysteria2"], tabDefinitions: [] }},
+    tuic: {{ displayName: "TUIC v5", supportedEngines: ["sing-box"], tabDefinitions: [] }},
+  }},
+}};
+
+globalThis.fetch = async (url, init) => {{
+  const u = String(url);
+  if (u.includes("/api/schema/capabilities")) return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: mockSchema }}) }};
+  if (u.includes("/api/routing/outbounds/parse-link")) {{
+    const body = JSON.parse(init.body || "{{}}");
+    if (body.link.startsWith("hysteria2://")) {{
+      return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: {{ protocol: "hysteria2", address: "hy2.sentinel.test", port: 443, password: "pw", sni: "hy2.sentinel.test", name: "Hy2" }} }}) }};
+    }}
+    if (body.link.startsWith("tuic://")) {{
+      return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: {{ protocol: "tuic", address: "tuic.sentinel.test", port: 443, uuid: "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb", password: "pw", sni: "tuic.sentinel.test", name: "Tuic" }} }}) }};
+    }}
+    if (body.link.startsWith("vless://")) {{
+      return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: {{ protocol: "vless", address: "vless.sentinel.test", port: 443, uuid: "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb", security: "reality", sni: "vless.sentinel.test", name: "Vless" }} }}) }};
+    }}
+  }}
+  return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: [] }}) }};
+}};
+
+const modalMgr = await import({modal_mgr_url!r});
+const importer = await import({link_imp_url!r});
+importer.bindLinkImporterListener();
+await modalMgr.openOutboundModal();
+
+function triggerText(sel) {{
+  return sel.parentNode.querySelector(".custom-select-trigger").textContent;
+}}
+
+if (protoSel.value !== "vless" || triggerText(protoSel) !== "VLESS") {{
+  throw new Error(`Expected initial VLESS/VLESS, got ${{protoSel.value}} / ${{triggerText(protoSel)}}`);
+}}
+
+// 1. Paste hysteria2://
+importEl.value = "hysteria2://pw@hy2.sentinel.test:443?sni=hy2.sentinel.test#Hy2";
+await importEl.listeners.input[0]({{ target: importEl }});
+if (protoSel.value !== "hysteria2" || triggerText(protoSel) !== "Hysteria 2") {{
+  throw new Error(`Expected protocol Hysteria 2 after hy2 paste, got ${{protoSel.value}} / ${{triggerText(protoSel)}}`);
+}}
+if (engSel.value !== "hysteria2" || triggerText(engSel) !== "Hysteria 2") {{
+  throw new Error(`Expected engine hysteria2 after hy2 paste, got ${{engSel.value}} / ${{triggerText(engSel)}}`);
+}}
+
+// 2. Paste tuic:// (requires switching protocol list to sing-box options)
+importEl.value = "tuic://aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb:pw@tuic.sentinel.test:443?sni=tuic.sentinel.test#Tuic";
+await importEl.listeners.input[0]({{ target: importEl }});
+if (engSel.value !== "sing-box" || triggerText(engSel) !== "Sing-box") {{
+  throw new Error(`Expected engine sing-box after tuic paste, got ${{engSel.value}} / ${{triggerText(engSel)}}`);
+}}
+if (protoSel.value !== "tuic" || triggerText(protoSel) !== "TUIC v5") {{
+  throw new Error(`Expected protocol tuic after tuic paste, got ${{protoSel.value}} / ${{triggerText(protoSel)}}`);
+}}
+
+// 3. Paste vless:// (switches cleanly back to xray-core + vless)
+importEl.value = "vless://aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb@vless.sentinel.test:443?security=reality&sni=vless.sentinel.test#Vless";
+await importEl.listeners.input[0]({{ target: importEl }});
+if (engSel.value !== "xray-core" || triggerText(engSel) !== "Xray Core") {{
+  throw new Error(`Expected engine xray-core after vless paste, got ${{engSel.value}} / ${{triggerText(engSel)}}`);
+}}
+if (protoSel.value !== "vless" || triggerText(protoSel) !== "VLESS") {{
+  throw new Error(`Expected protocol vless after vless paste, got ${{protoSel.value}} / ${{triggerText(protoSel)}}`);
+}}
+
+// 4. Click paste-from-clipboard button to import hysteria2:// from navigator.clipboard.readText()
+Object.defineProperty(globalThis, "navigator", {{
+  value: {{
+    clipboard: {{
+      readText: async () => "hysteria2://pw@hy2.sentinel.test:443?sni=hy2.sentinel.test#Hy2",
+    }},
+  }},
+  configurable: true,
+}});
+if (!Array.isArray(pasteBtnEl.listeners.click) || pasteBtnEl.listeners.click.length === 0) {{
+  throw new Error("Expected click listener on outboundModal.pasteLinkBtn");
+}}
+await pasteBtnEl.listeners.click[0]();
+if (importEl.value !== "hysteria2://pw@hy2.sentinel.test:443?sni=hy2.sentinel.test#Hy2") {{
+  throw new Error(`Expected importEl populated from clipboard, got ${{importEl.value}}`);
+}}
+if (protoSel.value !== "hysteria2" || engSel.value !== "hysteria2") {{
+  throw new Error(`Expected hysteria2/hysteria2 after paste button click, got ${{protoSel.value}} / ${{engSel.value}}`);
+}}
+console.log("OUTBOUND_IMPORT_OK");
+"""
+    res = subprocess.run(
+        [node_bin, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert res.returncode == 0, f"Node ESM outbound import check failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert "OUTBOUND_IMPORT_OK" in res.stdout

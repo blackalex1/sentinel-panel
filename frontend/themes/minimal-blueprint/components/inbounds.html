@@ -1,0 +1,55 @@
+<!-- Overridden Inbounds screen for Minimal Blueprint starter theme using pure data-ui contracts & <template> -->
+<section class="tab-content" data-ui="inbounds.root" id="tab-inbounds" data-ui-kind="tab">
+    <div class="blueprint-inbounds-toolbar">
+        <button data-ui="inbounds.addBtn" type="button" data-ui-kind="action" data-ui-variant="primary" data-ui-size="md">
+            <i class="fa-solid fa-plus"></i>
+            <span data-i18n="inbounds_add_btn">Создать подключение</span>
+        </button>
+
+        <div class="blueprint-inbounds-controls">
+            <input data-ui="inbounds.searchInput" data-i18n-placeholder="inbounds_search_placeholder" placeholder="" type="text" data-ui-kind="field" data-ui-control="text" />
+            <select data-ui="inbounds.sortSelect" data-ui-kind="field" data-ui-control="select">
+                <option data-i18n="sort_id_asc" value="id_asc"></option>
+                <option data-i18n="sort_remark_asc" value="remark_asc"></option>
+                <option data-i18n="sort_remark_desc" value="remark_desc"></option>
+                <option data-i18n="sort_port_asc" value="port_asc"></option>
+                <option data-i18n="sort_port_desc" value="port_desc"></option>
+                <option data-i18n="sort_traffic_desc" value="traffic_desc"></option>
+                <option data-i18n="sort_proto_asc" value="protocol_asc"></option>
+            </select>
+        </div>
+    </div>
+
+    <div class="blueprint-inbounds-stack" data-ui="inbounds.list" data-ui-kind="list"></div>
+
+    <template data-ui="inbounds.cardTemplate" data-ui-kind="template">
+        <article class="blueprint-inbound-row">
+            <div class="blueprint-inbound-row-main">
+                <label class="switch-toggle">
+                    <input data-action="toggle-inbound" type="checkbox" />
+                    <span class="switch-slider"></span>
+                </label>
+                <h4 class="blueprint-inbound-title" data-slot="remark"></h4>
+                <span class="blueprint-pill" data-slot="protocol"></span>
+                <span class="blueprint-pill" data-slot="core"></span>
+            </div>
+
+            <div class="blueprint-inbound-meta">
+                <span>PORT: <strong data-slot="port"></strong></span>
+                <span><i class="fa-solid fa-arrow-up"></i> <span data-slot="up"></span> / <i class="fa-solid fa-arrow-down"></i> <span data-slot="down"></span></span>
+            </div>
+
+            <div class="blueprint-inbound-actions">
+                <button class="btn secondary-btn" data-action="open-clients" type="button">
+                    <i class="fa-solid fa-users"></i> <span data-slot="clientsCount"></span>
+                </button>
+                <button class="table-action-btn edit-btn" data-action="edit-inbound" type="button" title="Edit">
+                    <i class="fa-regular fa-pen-to-square"></i>
+                </button>
+                <button class="table-action-btn delete-btn" data-action="delete-inbound" type="button" title="Delete">
+                    <i class="fa-regular fa-trash-can"></i>
+                </button>
+            </div>
+        </article>
+    </template>
+</section>

@@ -1,0 +1,19 @@
+{% extends "_error_layout.html" %}
+{% block page_title %}401 Authentication Required{% endblock %}
+{% block accent_theme %}indigo{% endblock %}
+{% block badge_label %}HTTP 401 &bull; AUTH REQUIRED{% endblock %}
+{% block status_tag %}IDENTITY CHECK // 401{% endblock %}
+{% block headline %}Authentication Required{% endblock %}
+{% block lead %}This endpoint requires a valid session token or cryptographic client credential before access can be granted.{% endblock %}
+{% block illustration %}
+<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="7.5" cy="15.5" r="5.5"/>
+    <path d="m21 2-9.6 9.6"/>
+    <path d="m15.5 7.5 3 3L22 7l-3-3"/>
+</svg>
+{% endblock %}
+{% block guidance_items %}
+<li>Sign in again if your authorization token or SSO session has expired.</li>
+<li>Verify that required Bearer or mutual-TLS credentials are included in your request.</li>
+<li>Contact your workspace administrator if your account requires elevated provisioning.</li>
+{% endblock %}

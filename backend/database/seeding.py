@@ -90,6 +90,12 @@ def init_db(preset_provider=None, on_traffic_repaired=None):
                     conn.execute(text("ALTER TABLE outbounds ADD COLUMN up BIGINT DEFAULT 0"))
                     conn.execute(text("ALTER TABLE outbounds ADD COLUMN down BIGINT DEFAULT 0"))
                     conn.commit()
+            if "routing_rules" in inspector.get_table_names():
+                columns = [col["name"] for col in inspector.get_columns("routing_rules")]
+                if "ports" not in columns:
+                    logging.info("[Migration] Adding ports to routing_rules table...")
+                    conn.execute(text("ALTER TABLE routing_rules ADD COLUMN ports VARCHAR DEFAULT '[]'"))
+                    conn.commit()
             if "user_sessions" in inspector.get_table_names():
                 columns = [col["name"] for col in inspector.get_columns("user_sessions")]
                 if "ip_address" not in columns:
@@ -114,9 +120,11 @@ def init_db(preset_provider=None, on_traffic_repaired=None):
 
     except Exception as e:
         if "postgresql" in admin_url:
+            from backend.infra.i18n import t
+            lang = os.environ.get("PANEL_LANG", "ru")
             logging.error("=" * 80)
-            logging.error(f"  ОШИБКА ПОДКЛЮЧЕНИЯ К POSTGRESQL: {e}")
-            logging.error("  Убедитесь, что база данных запущена. Команда для запуска:")
+            logging.error(t("db_postgres_connect_error", lang=lang, category="backend", error=e))
+            logging.error(t("db_postgres_check_running", lang=lang, category="backend"))
             logging.error("  docker compose up -d db")
             logging.error("=" * 80)
         raise e
@@ -259,45 +267,7 @@ def init_db(preset_provider=None, on_traffic_repaired=None):
             ))
             logging.info("Default routing rules seeded from sentinel-core presets.")
 
-        # 5. Семена входящих подключений (Inbounds) по умолчанию
-        if session.query(Inbound).count() == 0:
-            hys_port = 10000 + secrets.randbelow(40001)
-            hys_stream_settings = {
-                "hysteria": {
-                    "obfsPassword": "",
-                    "upMbps": 100,
-                    "downMbps": 100,
-                    "certMode": "self",
-                    "masqType": "proxy",
-                    "masqValue": "https://yahoo.com"
-                }
-            }
-            default_hys = Inbound(
-                remark="Default Hysteria 2",
-                port=hys_port,
-                protocol="hysteria2",
-                settings="{}",
-                stream_settings=json.dumps(hys_stream_settings),
-                sniffing="{}",
-                enable=0
-            )
-            session.add(default_hys)
-            session.flush()
-            
-            hys_pwd = secrets.token_hex(6)
-            default_client = ClientStats(
-                inbound_id=default_hys.id,
-                email="default_client",
-                client_uuid_or_pwd=hys_pwd,
-                enable=1,
-                total=0,
-                expiry_time=0,
-                limit_ip=0
-            )
-            session.add(default_client)
-            logging.info(f"Default Hysteria 2 inbound seeded on port {hys_port} with client 'default_client' (password: {hys_pwd}).")
-
-    # 6. Auto-migration: trim leading/trailing whitespace from client emails in database and inbounds settings JSON
+    # 5. Auto-migration: trim leading/trailing whitespace from client emails in database and inbounds settings JSON
     try:
         with db_session() as session:
             # First, check and update client_stats
@@ -378,3 +348,32 @@ def init_db(preset_provider=None, on_traffic_repaired=None):
             logging.info(f"[Auto-Remediation] Repaired {repaired} client traffic record(s) with anomalous/inflated stats.")
     except Exception as e:
         logging.error(f"[Auto-Remediation] Failed to sanitize anomalous traffic: {e}")
+
+    # 11. Auto-migration: remove legacy 'allowInsecure' from Xray Inbound stream_settings
+    try:
+        with db_session() as session:
+            inbounds = session.query(Inbound).all()
+            migrated_ibs = 0
+            for ib in inbounds:
+                if getattr(ib, "core", "xray") != "xray" or not ib.stream_settings:
+                    continue
+                try:
+                    ss = json.loads(ib.stream_settings)
+                except Exception:
+                    continue
+                if not isinstance(ss, dict):
+                    continue
+                changed = False
+                for sec_key in ("tlsSettings", "realitySettings"):
+                    sec_obj = ss.get(sec_key)
+                    if isinstance(sec_obj, dict) and "allowInsecure" in sec_obj:
+                        sec_obj.pop("allowInsecure", None)
+                        changed = True
+                if changed:
+                    ib.stream_settings = json.dumps(ss)
+                    migrated_ibs += 1
+            if migrated_ibs > 0:
+                session.commit()
+                logging.info(f"[Auto-Migration] Removed legacy 'allowInsecure' from {migrated_ibs} Xray inbound(s).")
+    except Exception as e:
+        logging.error(f"[Auto-Migration] Failed to migrate legacy allowInsecure from inbounds: {e}")

@@ -51,10 +51,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/blackalex1/sentinel-panel/ma
 ```
 
 ### 🐳 Сборка из локального репозитория
-Для сборки и запуска панели из локальных исходных файлов:
+Для сборки и запуска панели из локальных исходных файлов (предварительно создав `config/.env`):
 
 ```bash
-git clone https://github.com/blackalex1/sentinel-panel.git && cd sentinel-panel && docker compose up -d --build
+git clone https://github.com/blackalex1/sentinel-panel.git && cd sentinel-panel && mkdir -p config && cp .env.example config/.env && docker compose up -d --build
 ```
 Для просмотра сгенерированного при первом старте секретного пути доступа, порта и токена:
 ```bash

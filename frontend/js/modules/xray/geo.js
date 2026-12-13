@@ -1,6 +1,7 @@
 import { apiFetch } from "../../api.js";
 import { showToast } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { t, tHtml } from "../../i18n.js";
+import { ui } from "../../../facade/index.js";
 
 export async function loadGeoInfo() {
     const res = await apiFetch("/api/xray/geo");
@@ -11,8 +12,8 @@ export async function loadGeoInfo() {
     _applyGeoInfoToUI(info);
 
     // Заполняем поля URL (показываем только если не дефолтный)
-    const geoipUrlInput   = document.getElementById("geo-geoip-url");
-    const geositeUrlInput = document.getElementById("geo-geosite-url");
+    const geoipUrlInput   = ui.el("xray.geoipUrlInput");
+    const geositeUrlInput = ui.el("xray.geositeUrlInput");
 
     if (geoipUrlInput) {
         // Храним дефолт в data-атрибуте для placeholder/сброса
@@ -36,80 +37,73 @@ export async function loadGeoInfo() {
 
 export function setupGeoListeners() {
     // --- Кнопка "Сохранить URL" ---
-    const saveBtn = document.getElementById("geo-save-btn");
-    if (saveBtn) {
-        saveBtn.addEventListener("click", async () => {
-            const geoipUrlEl = document.getElementById("geo-geoip-url");
-            const geositeUrlEl = document.getElementById("geo-geosite-url");
-            const geoipUrl   = (geoipUrlEl ? geoipUrlEl.value : "").trim();
-            const geositeUrl = (geositeUrlEl ? geositeUrlEl.value : "").trim();
+    ui.on("xray.geoSaveBtn", "click", async () => {
+        const geoipUrlEl = ui.el("xray.geoipUrlInput");
+        const geositeUrlEl = ui.el("xray.geositeUrlInput");
+        const geoipUrl   = (geoipUrlEl ? geoipUrlEl.value : "").trim();
+        const geositeUrl = (geositeUrlEl ? geositeUrlEl.value : "").trim();
 
-            // Базовая валидация
-            for (const [label, url] of [["geoip_url", geoipUrl], ["geosite_url", geositeUrl]]) {
-                if (url && !url.toLowerCase().endsWith(".dat")) {
-                    showToast(t("geo_err_dat", `${label}: URL должен заканчиваться на .dat`), "warning");
-                    return;
-                }
+        // Базовая валидация
+        for (const [label, url] of [["geoip_url", geoipUrl], ["geosite_url", geositeUrl]]) {
+            if (url && !url.toLowerCase().endsWith(".dat")) {
+                showToast(t("geo_err_dat", `${label}: URL должен заканчиваться на .dat`), "warning");
+                return;
             }
+        }
 
-            const res = await apiFetch("/api/xray/geo/settings", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ geoip_url: geoipUrl, geosite_url: geositeUrl })
-            });
-
-            if (res && res.success) {
-                // Сохраняем как data-saved для последующей загрузки
-                const geoipUrlInput = document.getElementById("geo-geoip-url");
-                const geositeUrlInput = document.getElementById("geo-geosite-url");
-                if (geoipUrlInput) geoipUrlInput.setAttribute("data-saved", geoipUrl);
-                if (geositeUrlInput) geositeUrlInput.setAttribute("data-saved", geositeUrl);
-                showToast(t("geo_saved", "URL источников geo-файлов сохранены"));
-                await loadGeoInfo();
-            } else {
-                showToast(res ? res.msg : t("geo_save_error", "Ошибка сохранения URL"), "error");
-            }
+        const res = await apiFetch("/api/xray/geo/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ geoip_url: geoipUrl, geosite_url: geositeUrl })
         });
-    }
+
+        if (res && res.success) {
+            // Сохраняем как data-saved для последующей загрузки
+            const geoipUrlInput = ui.el("xray.geoipUrlInput");
+            const geositeUrlInput = ui.el("xray.geositeUrlInput");
+            if (geoipUrlInput) geoipUrlInput.setAttribute("data-saved", geoipUrl);
+            if (geositeUrlInput) geositeUrlInput.setAttribute("data-saved", geositeUrl);
+            showToast(t("geo_saved", "URL источников geo-файлов сохранены"));
+            await loadGeoInfo();
+        } else {
+            showToast(res ? res.msg : t("geo_save_error", "Ошибка сохранения URL"), "error");
+        }
+    });
 
     // --- Кнопка "Сбросить URL к дефолтным" ---
-    const resetBtn = document.getElementById("geo-reset-btn");
-    if (resetBtn) {
-        resetBtn.addEventListener("click", async () => {
-            const geoipInput   = document.getElementById("geo-geoip-url");
-            const geositeInput = document.getElementById("geo-geosite-url");
-            if (geoipInput)   geoipInput.value = "";
-            if (geositeInput) geositeInput.value = "";
+    ui.on("xray.geoResetBtn", "click", async () => {
+        ui.setValue("xray.geoipUrlInput", "");
+        ui.setValue("xray.geositeUrlInput", "");
 
-            const res = await apiFetch("/api/xray/geo/settings", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ geoip_url: "", geosite_url: "" })
-            });
-
-            if (res && res.success) {
-                showToast(t("geo_reset", "URLs reset to default (Loyalsoldier)"));
-                await loadGeoInfo();
-            } else {
-                showToast(res ? res.msg : t("geo_err_reset", "Failed to reset URLs"), "error");
-            }
+        const res = await apiFetch("/api/xray/geo/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ geoip_url: "", geosite_url: "" })
         });
-    }
+
+        if (res && res.success) {
+            showToast(t("geo_reset", "URLs reset to default (Loyalsoldier)"));
+            await loadGeoInfo();
+        } else {
+            showToast(res ? res.msg : t("geo_err_reset", "Failed to reset URLs"), "error");
+        }
+    });
 
     // --- Кнопка "Обновить geo-файлы" ---
-    const updateBtn   = document.getElementById("geo-update-btn");
-    const statusSpan  = document.getElementById("geo-update-status");
+    const updateBtn   = ui.el("xray.geoUpdateBtn");
+    const statusSpan  = ui.el("xray.geoUpdateStatus");
 
     if (updateBtn) {
         updateBtn.addEventListener("click", async () => {
             updateBtn.disabled = true;
             const origHtml = updateBtn.innerHTML;
-            updateBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="margin-right:6px;"></i><span>${t("geo_updating", "Downloading...")}</span>`;
+            updateBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="margin-right:6px;"></i><span>${tHtml("geo_updating", "Downloading...")}</span>`;
 
             if (statusSpan) {
-                statusSpan.textContent = t("geo_updating_status", "⏳ Downloading files...");
-                statusSpan.style.display = "inline";
-                statusSpan.style.color = "var(--text-secondary)";
+                ui.setState("xray.geoUpdateStatus", "loading", {
+                    text: t("geo_updating_status", "⏳ Downloading files..."),
+                });
+                ui.show("xray.geoUpdateStatus", { display: "inline" });
             }
 
             showToast(t("geo_update_started", "Начато скачивание geo-файлов, пожалуйста подождите..."), "info");
@@ -121,9 +115,8 @@ export function setupGeoListeners() {
 
             if (res && (res.success || res.partial)) {
                 if (statusSpan) {
-                    statusSpan.textContent = `✓ ${res.msg}`;
-                    statusSpan.style.color = "var(--accent-teal, #2ed573)";
-                    statusSpan.style.display = "inline";
+                    ui.setState("xray.geoUpdateStatus", "success", { text: `✓ ${res.msg}` });
+                    ui.show("xray.geoUpdateStatus", { display: "inline" });
                 }
                 showToast(
                     res.success
@@ -139,9 +132,10 @@ export function setupGeoListeners() {
                 }
             } else {
                 if (statusSpan) {
-                    statusSpan.textContent = `✗ ${(res && res.msg) || t("geo_err_generic", "Error")}`;
-                    statusSpan.style.color = "var(--accent-rose, #ff4757)";
-                    statusSpan.style.display = "inline";
+                    ui.setState("xray.geoUpdateStatus", "error", {
+                        text: `✗ ${(res && res.msg) || t("geo_err_generic", "Error")}`,
+                    });
+                    ui.show("xray.geoUpdateStatus", { display: "inline" });
                 }
                 showToast(res ? res.msg : t("geo_update_error", "Ошибка обновления geo-файлов"), "error");
             }
@@ -152,22 +146,22 @@ export function setupGeoListeners() {
 /** Вспомогательная функция: применяет данные geo-файлов к UI без доп. запроса */
 function _applyGeoInfoToUI(info) {
     const files = [
-        { key: "geoip.dat",   badgeId: "geo-geoip-badge",   metaId: "geo-geoip-meta"   },
-        { key: "geosite.dat", badgeId: "geo-geosite-badge",  metaId: "geo-geosite-meta" },
+        { key: "geoip.dat",   badgeKey: "xray.geoipBadge",   metaKey: "xray.geoipMeta"   },
+        { key: "geosite.dat", badgeKey: "xray.geositeBadge", metaKey: "xray.geositeMeta" },
     ];
-    for (const { key, badgeId, metaId } of files) {
-        const badge = document.getElementById(badgeId);
-        const meta  = document.getElementById(metaId);
+    for (const { key, badgeKey, metaKey } of files) {
+        const badge = ui.el(badgeKey);
+        const meta  = ui.el(metaKey);
         if (!badge || !meta) continue;
         const f = info[key];
         if (f && f.exists) {
-            badge.textContent = t("geo_installed", "✓ Installed");
+            ui.setState(badgeKey, "installed", { text: t("geo_installed", "✓ Installed") });
             badge.className = "tag-badge tag-badge-direct";
             meta.textContent = t("geo_meta_info", "{size} KB · Updated: {date}")
                 .replace("{size}", f.size_kb)
                 .replace("{date}", f.updated_at);
         } else {
-            badge.textContent = t("geo_missing", "✗ Missing");
+            ui.setState(badgeKey, "missing", { text: t("geo_missing", "✗ Missing") });
             badge.className = "tag-badge tag-badge-blocked";
             meta.textContent = t("geo_not_found", "File not found in bin/ directory");
         }

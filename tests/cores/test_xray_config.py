@@ -69,7 +69,6 @@ def test_advanced_xray_configs():
         "security": "tls",
         "tlsSettings": {
             "serverName": "domain.com",
-            "allowInsecure": True,
             "alpn": ["h2"],
             "minVersion": "1.2",
             "maxVersion": "1.3"
@@ -126,56 +125,21 @@ def test_advanced_xray_configs():
 
 def test_download_xray_core_verification_failure_actual(monkeypatch, tmp_path):
     from backend.cores.xray import core as xray_core
-    
-    # Reload to get real functions
-    importlib.reload(xray_core)
-    
-    # Set paths to temp path
+
     monkeypatch.setattr(xray_core, "BIN_DIR", tmp_path)
     monkeypatch.setattr(xray_core, "XRAY_BIN_PATH", tmp_path / "xray")
-    
-    # Mock get_latest_xray_version_info
-    monkeypatch.setattr(xray_core, "get_latest_xray_version_info", lambda: {
-        "version": "v1.8.24",
-        "download_url": "https://github.com/XTLS/Xray-core/releases/download/v1.8.24/xray.zip"
-    })
-    
-    # Create a mock zip in memory
-    zip_buffer = io.BytesIO()
-    with zipfile.ZipFile(zip_buffer, "a", zipfile.ZIP_DEFLATED, False) as zip_file:
-        # On Windows XRAY_BIN_NAME has .exe, on Linux it doesn't
-        from backend.config import XRAY_BIN_NAME
-        zip_file.writestr(XRAY_BIN_NAME, b"mock xray binary")
-    zip_bytes = zip_buffer.getvalue()
-    
-    # Mock requests.get
-    class MockResponse:
-        status_code = 200
-        def iter_content(self, chunk_size):
-            return [zip_bytes]
-        def raise_for_status(self):
-            pass
-            
-    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: MockResponse())
-    
-    # Mock subprocess.run to simulate verification failure
-    class MockCompletedProcess:
-        returncode = 1
-        stdout = ""
-        stderr = "Exec format error"
-        
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: MockCompletedProcess())
-    
-    # Verify download_xray_core raises exception
+    monkeypatch.setattr(
+        "backend.sentinel_core_bridge.download_core_artifact",
+        lambda target, bin_dir, **kw: {"success": False, "error": "downloaded xray binary failed self-test verification"},
+    )
+
     with pytest.raises(Exception) as excinfo:
         xray_core.download_xray_core()
     assert "failed self-test verification" in str(excinfo.value)
-    
-    # Ensure cleanup
+
     assert not (tmp_path / "xray_temp.zip").exists()
     assert not (tmp_path / "xray_temp_extract").exists()
     assert not (tmp_path / "xray").exists()
-    # monkeypatch automatically restores backend.cores.xray after this test
 
 
 def test_vless_encryption_config():
@@ -190,6 +154,26 @@ def test_vless_encryption_config():
         "network": "tcp",
         "security": "reality",
         "realitySettings": {"dest": "ya.ru:443"}
+    }
+
+    # Missing SNI for REALITY must raise explicit error instead of injecting fallback SNI
+    bad_id = add_inbound(
+        remark="VLESS Reality Missing SNI",
+        port=60021,
+        protocol="vless",
+        settings_dict={"clients": []},
+        stream_settings_dict=stream_settings_dict,
+    )
+    try:
+        with pytest.raises(ValueError, match="SNI"):
+            generate_xray_config_json()
+    finally:
+        delete_inbound(bad_id)
+
+    stream_settings_dict = {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {"dest": "ya.ru:443", "serverNames": ["ya.ru"]}
     }
     
     ib_id = add_inbound(
@@ -407,6 +391,8 @@ def test_xray_routing_loop_prevention_for_hysteria():
         delete_inbound(hys_id)
         delete_outbound(ob_id)
         delete_routing_rule(rule_id)
+
+
 
 
 

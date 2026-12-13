@@ -82,11 +82,12 @@ def test_pipeline_no_duplicate_or_multiplying_polls():
         ib1_id, ib2_id = ib1.id, ib2.id
 
     # 1. Initial traffic: 120 MB down, 15 MB up
-    snapshot_1 = {user_email: {"downBytes": 120 * 1024 * 1024, "upBytes": 15 * 1024 * 1024}}
-    active_sess_1 = [{"email": user_email, "core": "xray", "ip": "198.51.100.10"}]
-
-    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic", return_value=snapshot_1), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", return_value=active_sess_1):
+    delta_1 = {
+        "success": True,
+        "sessionIps": {user_email: {"198.51.100.10": 1}},
+        "deltas": [{"key": user_email, "kind": "client", "email": user_email, "downDelta": 120 * 1024 * 1024, "upDelta": 15 * 1024 * 1024, "activeCore": "xray"}],
+    }
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=delta_1):
         query_all_cores_traffic()
 
     with db_session() as session:
@@ -108,9 +109,9 @@ def test_pipeline_no_duplicate_or_multiplying_polls():
         assert inbound2.up == 0
 
     # 2. Simulate 10 consecutive poll ticks with NO new traffic
+    delta_zero = {"success": True, "sessionIps": {}, "deltas": []}
     for _ in range(10):
-        with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic", return_value=snapshot_1), \
-             patch("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", return_value=active_sess_1):
+        with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=delta_zero):
             query_all_cores_traffic()
 
     with db_session() as session:
@@ -152,11 +153,12 @@ def test_pipeline_multi_protocol_and_fallback_switching():
         hy_id, xr_id, sb_id = ib_hy.id, ib_xr.id, ib_sb.id
 
     # ── Phase 1: Hysteria 2 Connection ──────────────────────────────────────
-    snap_p1 = {user_email: {"downBytes": 100 * 1024 * 1024, "upBytes": 10 * 1024 * 1024}}
-    sess_p1 = [{"email": user_email, "core": "hysteria2", "ip": "203.0.113.1"}]
-
-    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic", return_value=snap_p1), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", return_value=sess_p1):
+    d_p1 = {
+        "success": True,
+        "sessionIps": {user_email: {"203.0.113.1": 1}},
+        "deltas": [{"key": user_email, "kind": "client", "email": user_email, "downDelta": 100 * 1024 * 1024, "upDelta": 10 * 1024 * 1024, "activeCore": "hysteria"}],
+    }
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=d_p1):
         query_all_cores_traffic()
 
     with db_session() as session:
@@ -165,11 +167,12 @@ def test_pipeline_multi_protocol_and_fallback_switching():
         assert c_h.up == 10 * 1024 * 1024
 
     # ── Phase 2: Fallback to Xray VLESS ─────────────────────────────────────
-    snap_p2 = {user_email: {"downBytes": 300 * 1024 * 1024, "upBytes": 30 * 1024 * 1024}}
-    sess_p2 = [{"email": user_email, "core": "xray", "ip": "203.0.113.1"}]
-
-    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic", return_value=snap_p2), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", return_value=sess_p2):
+    d_p2 = {
+        "success": True,
+        "sessionIps": {user_email: {"203.0.113.1": 2}},
+        "deltas": [{"key": user_email, "kind": "client", "email": user_email, "downDelta": 200 * 1024 * 1024, "upDelta": 20 * 1024 * 1024, "activeCore": "xray"}],
+    }
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=d_p2):
         query_all_cores_traffic()
 
     with db_session() as session:
@@ -178,11 +181,12 @@ def test_pipeline_multi_protocol_and_fallback_switching():
         assert c_x.up == 20 * 1024 * 1024
 
     # ── Phase 3: Fallback to Sing-box TUIC ───────────────────────────────────
-    snap_p3 = {user_email: {"downBytes": 600 * 1024 * 1024, "upBytes": 60 * 1024 * 1024}}
-    sess_p3 = [{"email": user_email, "core": "singbox", "ip": "203.0.113.1"}]
-
-    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic", return_value=snap_p3), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", return_value=sess_p3):
+    d_p3 = {
+        "success": True,
+        "sessionIps": {user_email: {"203.0.113.1": 3}},
+        "deltas": [{"key": user_email, "kind": "client", "email": user_email, "downDelta": 300 * 1024 * 1024, "upDelta": 30 * 1024 * 1024, "activeCore": "singbox"}],
+    }
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=d_p3):
         query_all_cores_traffic()
 
     with db_session() as session:
@@ -247,9 +251,8 @@ def test_pipeline_core_restart_and_wraparound_protection():
         ib_id = ib.id
 
     # 1. First cycle: 500 MB down, 50 MB up
-    snap1 = {user_email: {"downBytes": 500 * 1024 * 1024, "upBytes": 50 * 1024 * 1024}}
-    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic", return_value=snap1), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", return_value=[]):
+    d1 = {"success": True, "sessionIps": {}, "deltas": [{"key": user_email, "kind": "client", "email": user_email, "downDelta": 500 * 1024 * 1024, "upDelta": 50 * 1024 * 1024}]}
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=d1):
         query_all_cores_traffic()
 
     with db_session() as session:
@@ -258,9 +261,8 @@ def test_pipeline_core_restart_and_wraparound_protection():
         assert rec.up == 50 * 1024 * 1024
 
     # 2. Core restarts: counter wraps around to 15 MB down, 2 MB up (new session)
-    snap2 = {user_email: {"downBytes": 15 * 1024 * 1024, "upBytes": 2 * 1024 * 1024}}
-    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic", return_value=snap2), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", return_value=[]):
+    d2 = {"success": True, "sessionIps": {}, "deltas": [{"key": user_email, "kind": "client", "email": user_email, "downDelta": 15 * 1024 * 1024, "upDelta": 2 * 1024 * 1024}]}
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=d2):
         query_all_cores_traffic()
 
     with db_session() as session:

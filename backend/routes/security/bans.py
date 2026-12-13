@@ -23,13 +23,14 @@ async def sync_whitelist(payload: WhitelistSyncBody, request: Request):
     if not check_auth(request):
         return decoy_response()
         
+    lang = get_lang(request)
     from backend.database import set_setting
     
     try:
         set_setting("ips_whitelisted_sync", json.dumps(payload.ips))
-        return {"success": True, "msg": "Whitelist synchronized successfully"}
+        return {"success": True, "msg": t("security_whitelist_synced", lang=lang, category="backend")}
     except Exception as e:
-        return {"success": False, "msg": f"Failed to sync whitelist: {e}"}
+        return {"success": False, "msg": t("security_whitelist_sync_failed", lang=lang, category="backend", error=e)}
 
 
 @router.post("/api/security/unban-ip")
@@ -103,7 +104,7 @@ async def get_audit_logs(request: Request, limit: int = 10, search: str = ""):
                 
             return {"success": True, "logs": result}
     except Exception as e:
-        return {"success": False, "msg": f"Failed to get audit logs: {e}"}
+        return {"success": False, "msg": t("security_audit_logs_failed", lang=get_lang(request), category="backend", error=e)}
 
 
 @router.post("/api/security/audit-logs/clear-connections")
@@ -134,7 +135,7 @@ async def clear_connection_logs(request: Request):
         
         return {"success": True, "msg": t("security_connection_logs_cleared", lang=lang, category="backend")}
     except Exception as e:
-        return {"success": False, "msg": f"Failed to clear connection logs: {e}"}
+        return {"success": False, "msg": t("security_clear_connection_logs_failed", lang=lang, category="backend", error=e)}
 
 
 class ReportToMasterRequest(BaseModel):

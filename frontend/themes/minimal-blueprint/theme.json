@@ -1,0 +1,16 @@
+{
+    "id": "minimal-blueprint",
+    "name": "Minimal Blueprint",
+    "name_i18n": {
+        "ru": "Minimal Blueprint (Минимализм)",
+        "en": "Minimal Blueprint"
+    },
+    "description": "High-contrast minimalist skin with a simplified Inbounds list view.",
+    "description_i18n": {
+        "ru": "Контрастное минималистичное оформление с упрощённым видом списка входящих подключений.",
+        "en": "High-contrast minimalist skin with a simplified Inbounds list view."
+    },
+    "mode": "overlay",
+    "stylesheets": ["css/theme.css"],
+    "replaceDefaultStyles": false
+}

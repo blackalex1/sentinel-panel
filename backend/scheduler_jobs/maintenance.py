@@ -72,3 +72,11 @@ def run_db_cleanup_maintenance():
                 logging.info(f"[Scheduler] Cleaned {deleted_count} old audit logs (older than 30 days).")
     except Exception as e:
         logging.error(f"[Scheduler] Failed to clean old audit logs: {e}")
+
+    try:
+        from backend.ssl.inbound_certs import cleanup_orphan_inbound_certs
+        removed_certs = cleanup_orphan_inbound_certs()
+        if removed_certs > 0:
+            logging.info(f"[Scheduler] Cleaned {removed_certs} orphaned inbound TLS certificate file(s).")
+    except Exception as e:
+        logging.error(f"[Scheduler] Failed to clean orphaned inbound certs: {e}")

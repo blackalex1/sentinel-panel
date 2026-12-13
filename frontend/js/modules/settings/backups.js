@@ -1,18 +1,19 @@
 import { apiFetch } from "../../api.js";
 import { showToast, showConfirmDialog } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { t, tHtml } from "../../i18n.js";
+import { ui } from "../../../facade/index.js";
 
 export function setupBackupsListeners() {
     // Card 6: Backups Settings Save
-    const btnSaveBackups = document.getElementById("btn-save-backups");
+    const btnSaveBackups = ui.el("settings.backups.saveBtn");
     if (btnSaveBackups) {
         btnSaveBackups.addEventListener("click", async () => {
-            const enable = document.getElementById("setting-backup-enable").checked;
-            const telegram = document.getElementById("setting-backup-telegram").checked;
-            const interval = document.getElementById("setting-backup-interval").value;
-            const rotationInput = document.getElementById("setting-backup-rotation");
-            const rotation = rotationInput ? parseInt(rotationInput.value) : 7;
-            const encrypt = document.getElementById("setting-backup-encrypt").checked;
+            const enable = Boolean(ui.getValue("settings.backups.enable"));
+            const telegram = Boolean(ui.getValue("settings.backups.telegram"));
+            const interval = ui.getValue("settings.backups.interval");
+            const rotationRaw = ui.getValue("settings.backups.rotation");
+            const rotation = rotationRaw !== undefined ? parseInt(rotationRaw) : 7;
+            const encrypt = Boolean(ui.getValue("settings.backups.encrypt"));
 
             if (isNaN(rotation) || rotation <= 0) {
                 showToast(t("settings_backup_rotation_invalid", "Количество бэкапов для ротации должно быть целым положительным числом"), "error");
@@ -20,23 +21,21 @@ export function setupBackupsListeners() {
             }
 
             let verifyPassword = "";
-            const encryptInput = document.getElementById("setting-backup-encrypt");
+            const encryptInput = ui.el("settings.backups.encrypt");
             const initialEncrypt = encryptInput ? encryptInput.dataset.initial === "true" : false;
-            
+
             if (initialEncrypt && !encrypt && window.backupPasswordSet) {
                 const promptMsg = t("settings_backup_pwd_disable_prompt", "Для отключения шифрования бэкапов введите текущий пароль:");
                 const pwdInput = prompt(promptMsg);
                 if (pwdInput === null) {
-                    if (encryptInput) encryptInput.checked = true;
-                    const backupPasswordGroup = document.getElementById("setting-backup-password-group");
-                    if (backupPasswordGroup) backupPasswordGroup.style.display = "block";
+                    ui.setValue("settings.backups.encrypt", true);
+                    ui.show("settings.backups.passwordGroup", { display: "block" });
                     return;
                 }
                 if (!pwdInput.trim()) {
                     showToast(t("settings_backup_pwd_disable_required", "Для отключения шифрования необходимо ввести пароль!"), "error");
-                    if (encryptInput) encryptInput.checked = true;
-                    const backupPasswordGroup = document.getElementById("setting-backup-password-group");
-                    if (backupPasswordGroup) backupPasswordGroup.style.display = "block";
+                    ui.setValue("settings.backups.encrypt", true);
+                    ui.show("settings.backups.passwordGroup", { display: "block" });
                     return;
                 }
                 verifyPassword = pwdInput.trim();
@@ -59,37 +58,32 @@ export function setupBackupsListeners() {
 
             if (res && res.success) {
                 showToast(t("settings_saved_toast", "Настройки успешно сохранены!"));
-                const checkInput = document.getElementById("setting-backup-password-check");
-                if (checkInput) checkInput.value = "";
+                ui.setValue("settings.backups.passwordCheck", "");
                 window.dispatchEvent(new CustomEvent("settings-refresh-requested"));
             } else {
                 showToast(res ? res.msg : t("settings_save_error", "Не удалось сохранить настройки"), "error");
                 if (initialEncrypt && !encrypt) {
-                    if (encryptInput) encryptInput.checked = true;
-                    const backupPasswordGroup = document.getElementById("setting-backup-password-group");
-                    if (backupPasswordGroup) backupPasswordGroup.style.display = "block";
+                    ui.setValue("settings.backups.encrypt", true);
+                    ui.show("settings.backups.passwordGroup", { display: "block" });
                 }
             }
         });
     }
 
     // Card 6: Backups Download
-    const btnDownloadBackup = document.getElementById("btn-download-backup");
-    if (btnDownloadBackup) {
-        btnDownloadBackup.addEventListener("click", () => {
-            window.location.href = "/api/system/backup/download";
-        });
-    }
+    ui.on("settings.backups.downloadBtn", "click", () => {
+        window.location.href = "/api/system/backup/download";
+    });
 
     // Card 6: Clear all backups
-    const btnClearBackups = document.getElementById("btn-clear-backups");
+    const btnClearBackups = ui.el("settings.backups.clearBtn");
     if (btnClearBackups) {
         btnClearBackups.addEventListener("click", async () => {
             const confirmed = await showConfirmDialog(t("confirm_clear_backups", "Вы уверены, что хотите безвозвратно удалить все локальные резервные копии с сервера?"));
             if (!confirmed) {
                 return;
             }
-            
+
             btnClearBackups.disabled = true;
             try {
                 const res = await apiFetch("/api/system/backup/clear", { method: "POST" });
@@ -107,8 +101,8 @@ export function setupBackupsListeners() {
     }
 
     // Card 6: Backups Upload Triggers
-    const btnTriggerUpload = document.getElementById("btn-trigger-upload-backup");
-    const fileInput = document.getElementById("backup-file-input");
+    const btnTriggerUpload = ui.el("settings.backups.triggerUploadBtn");
+    const fileInput = ui.el("settings.backups.fileInput");
     if (btnTriggerUpload && fileInput) {
         btnTriggerUpload.addEventListener("click", () => {
             fileInput.click();
@@ -129,31 +123,31 @@ export function setupBackupsListeners() {
 
             btnTriggerUpload.disabled = true;
             const originalText = btnTriggerUpload.innerHTML;
-            btnTriggerUpload.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${t("settings_backup_restoring", "Восстановление...")}`;
+            btnTriggerUpload.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${tHtml("settings_backup_restoring", "Восстановление...")}`;
 
             try {
                 let res = await apiFetch("/api/system/backup/upload", {
                     method: "POST",
                     body: formData
                 });
-                
+
                 while (res && !res.success && (res.code === "password_required" || res.code === "invalid_password")) {
                     const promptMsg = res.code === "password_required"
                         ? t("settings_backup_pwd_prompt", "Файл бэкапа зашифрован. Введите пароль для расшифровки:")
                         : t("settings_backup_pwd_invalid_prompt", "Неверный пароль. Пожалуйста, введите корректный пароль для расшифровки:");
-                    
+
                     const password = prompt(promptMsg);
                     if (password === null) {
                         break;
                     }
-                    
+
                     formData.set("password", password);
                     res = await apiFetch("/api/system/backup/upload", {
                         method: "POST",
                         body: formData
                     });
                 }
-                
+
                 if (res && res.success) {
                     showToast(res.msg || t("toast_backup_restore_success", "База данных успешно восстановлена!"));
                     setTimeout(() => {
@@ -183,52 +177,45 @@ export function setupBackupsListeners() {
     }
 
     // Backup Enable input toggle rotation visibility
-    const backupEnableInput = document.getElementById("setting-backup-enable");
-    if (backupEnableInput) {
-        backupEnableInput.addEventListener("change", (e) => {
-            const rotationGroup = document.getElementById("setting-backup-rotation-group");
-            if (rotationGroup) {
-                rotationGroup.style.display = e.target.checked ? "" : "none";
-            }
-        });
-    }
+    ui.on("settings.backups.enable", "change", (e) => {
+        ui.setVisible("settings.backups.rotationGroup", e.target.checked);
+    });
 
     // Backup Encryption inputs visibility toggle
-    const backupEncryptInput = document.getElementById("setting-backup-encrypt");
+    const backupEncryptInput = ui.el("settings.backups.encrypt");
     if (backupEncryptInput) {
         backupEncryptInput.addEventListener("change", (e) => {
             const checked = e.target.checked;
-            const backupPasswordGroup = document.getElementById("setting-backup-password-group");
             const initialEncrypt = backupEncryptInput.dataset.initial === "true";
-            
+
             if (checked) {
                 if (!initialEncrypt || !window.backupPasswordSet) {
-                    const modal = document.getElementById("backup-pwd-setup-modal");
+                    const modal = ui.el("settings.backups.passwordModal");
                     if (modal) {
-                        document.getElementById("setup-backup-password").value = "";
-                        document.getElementById("setup-backup-confirm").value = "";
-                        modal.classList.add("active");
+                        ui.setValue("settings.backups.setupPasswordInput", "");
+                        ui.setValue("settings.backups.setupConfirmInput", "");
+                        ui.openModal("settings.backups.passwordModal");
                     }
                     e.target.checked = false;
-                    if (backupPasswordGroup) backupPasswordGroup.style.display = "none";
+                    ui.hide("settings.backups.passwordGroup");
                 } else {
-                    if (backupPasswordGroup) backupPasswordGroup.style.display = "block";
+                    ui.show("settings.backups.passwordGroup", { display: "block" });
                 }
             } else {
-                if (backupPasswordGroup) backupPasswordGroup.style.display = "none";
+                ui.hide("settings.backups.passwordGroup");
             }
         });
     }
 
     // Modal buttons for Backup Password Setup
-    const modalSetup = document.getElementById("backup-pwd-setup-modal");
+    const modalSetup = ui.el("settings.backups.passwordModal");
     if (modalSetup) {
-        const btnGen = document.getElementById("btn-setup-backup-gen");
-        const btnSave = document.getElementById("backup-pwd-setup-save");
-        const btnCancel = document.getElementById("backup-pwd-setup-cancel");
-        const btnClose = document.getElementById("backup-pwd-setup-close");
-        const inputPwd = document.getElementById("setup-backup-password");
-        const inputConfirm = document.getElementById("setup-backup-confirm");
+        const btnGen = ui.el("settings.backups.setupGenPasswordBtn");
+        const btnSave = ui.el("settings.backups.passwordModalSaveBtn");
+        const btnCancel = ui.el("settings.backups.passwordModalCancelBtn");
+        const btnClose = ui.el("settings.backups.passwordModalCloseBtn");
+        const inputPwd = ui.el("settings.backups.setupPasswordInput");
+        const inputConfirm = ui.el("settings.backups.setupConfirmInput");
 
         if (btnGen && inputPwd) {
             btnGen.addEventListener("click", () => {
@@ -239,13 +226,12 @@ export function setupBackupsListeners() {
         }
 
         const closeModal = () => {
-            modalSetup.classList.remove("active");
-            const checkbox = document.getElementById("setting-backup-encrypt");
+            ui.closeModal("settings.backups.passwordModal");
+            const checkbox = ui.el("settings.backups.encrypt");
             const initialEncrypt = checkbox ? checkbox.dataset.initial === "true" : false;
             if (!initialEncrypt) {
-                if (checkbox) checkbox.checked = false;
-                const backupPasswordGroup = document.getElementById("setting-backup-password-group");
-                if (backupPasswordGroup) backupPasswordGroup.style.display = "none";
+                ui.setValue("settings.backups.encrypt", false);
+                ui.hide("settings.backups.passwordGroup");
             }
         };
 
@@ -280,16 +266,15 @@ export function setupBackupsListeners() {
                     if (res && res.success) {
                         showToast(res.msg || t("settings_backup_pwd_changed", "Пароль шифрования бэкапов успешно изменен!"));
                         window.backupPasswordSet = true;
-                        modalSetup.classList.remove("active");
-                        
-                        const checkbox = document.getElementById("setting-backup-encrypt");
+                        ui.closeModal("settings.backups.passwordModal");
+
+                        const checkbox = ui.el("settings.backups.encrypt");
                         if (checkbox) {
                             checkbox.checked = true;
-                            const backupPasswordGroup = document.getElementById("setting-backup-password-group");
-                            if (backupPasswordGroup) backupPasswordGroup.style.display = "block";
-                            
-                            const btnSaveBackups = document.getElementById("btn-save-backups");
-                            if (btnSaveBackups) btnSaveBackups.click();
+                            ui.show("settings.backups.passwordGroup", { display: "block" });
+
+                            const btnSaveBackupsClick = ui.el("settings.backups.saveBtn");
+                            if (btnSaveBackupsClick) btnSaveBackupsClick.click();
                         }
                     } else {
                         showToast(res ? res.msg : t("toast_backup_pwd_save_fail", "Не удалось сохранить пароль"), "error");
@@ -304,12 +289,12 @@ export function setupBackupsListeners() {
     }
 
     // Change Backup Password
-    const btnChangeBackupPassword = document.getElementById("btn-change-backup-password");
+    const btnChangeBackupPassword = ui.el("settings.backups.changePasswordBtn");
     if (btnChangeBackupPassword) {
         btnChangeBackupPassword.addEventListener("click", async () => {
-            const currentPassword = document.getElementById("setting-backup-current-password").value;
-            const newPassword = document.getElementById("setting-backup-new-password").value;
-            const confirmPassword = document.getElementById("setting-backup-confirm-password").value;
+            const currentPassword = ui.getValue("settings.backups.currentPassword") || "";
+            const newPassword = ui.getValue("settings.backups.newPassword") || "";
+            const confirmPassword = ui.getValue("settings.backups.confirmPassword") || "";
 
             if (!currentPassword) {
                 showToast(t("settings_backup_current_password_required", "Для смены пароля введите текущий пароль!"), "error");
@@ -337,9 +322,9 @@ export function setupBackupsListeners() {
 
                 if (res && res.success) {
                     showToast(res.msg || t("settings_backup_pwd_changed", "Пароль шифрования бэкапов успешно изменен!"));
-                    document.getElementById("setting-backup-current-password").value = "";
-                    document.getElementById("setting-backup-new-password").value = "";
-                    document.getElementById("setting-backup-confirm-password").value = "";
+                    ui.setValue("settings.backups.currentPassword", "");
+                    ui.setValue("settings.backups.newPassword", "");
+                    ui.setValue("settings.backups.confirmPassword", "");
                 } else {
                     showToast(res ? res.msg : t("toast_backup_pwd_change_fail", "Не удалось изменить пароль"), "error");
                 }
@@ -352,9 +337,9 @@ export function setupBackupsListeners() {
     }
 
     // Auto-generator button in Change Password section
-    const btnChangeGen = document.getElementById("btn-change-backup-gen");
-    const newPwdInput = document.getElementById("setting-backup-new-password");
-    const confirmPwdInput = document.getElementById("setting-backup-confirm-password");
+    const btnChangeGen = ui.el("settings.backups.genNewPasswordBtn");
+    const newPwdInput = ui.el("settings.backups.newPassword");
+    const confirmPwdInput = ui.el("settings.backups.confirmPassword");
     if (btnChangeGen && newPwdInput) {
         btnChangeGen.addEventListener("click", () => {
             const generated = generateRandomPassword(16);

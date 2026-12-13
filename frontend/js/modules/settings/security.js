@@ -1,17 +1,18 @@
 import { apiFetch } from "../../api.js";
 import { showToast, showConfirmDialog } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { t, tHtml } from "../../i18n.js";
+import { ui } from "../../../facade/index.js";
 
 export async function loadActiveSessions() {
-    const tbody = document.getElementById("active-sessions-tbody");
+    const tbody = ui.el("settings.logs.activeSessionsTableBody");
     if (!tbody) return;
     
-    tbody.innerHTML = `<tr><td colspan="5" style="text-align: center;"><i class="fa-solid fa-spinner fa-spin"></i> ${t("sessions_loading", "Loading sessions...")}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align: center;"><i class="fa-solid fa-spinner fa-spin"></i> ${tHtml("sessions_loading", "Loading sessions...")}</td></tr>`;
     
     const res = await apiFetch("/api/security/sessions");
     if (res && res.success) {
         if (!res.sessions || res.sessions.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="5" style="text-align: center;">${t("sessions_not_found", "No active sessions found")}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="5" style="text-align: center;">${tHtml("sessions_not_found", "No active sessions found")}</td></tr>`;
             return;
         }
         
@@ -53,12 +54,12 @@ export async function loadActiveSessions() {
             }
             
             // Highlight current device
-            const currentBadge = s.is_current ? ` <span class="badge success-badge" style="font-size: 10px; background: rgba(46, 213, 115, 0.15); color: #2ed573; padding: 2px 6px; margin-left: 6px;">${t("sessions_this_device", "This device")}</span>` : '';
+            const currentBadge = s.is_current ? ` <span class="badge success-badge" style="font-size: 10px; background: rgba(46, 213, 115, 0.15); color: #2ed573; padding: 2px 6px; margin-left: 6px;">${tHtml("sessions_this_device", "This device")}</span>` : '';
             
             // Terminate button
             const actionHtml = s.is_current 
-                ? `<span style="color: var(--text-secondary); font-size: 13px;">${t("sessions_current_session", "Current session")}</span>` 
-                : `<button class="btn danger-btn btn-terminate-session" data-id="${s.session_id}" style="padding: 4px 8px; font-size: 12px; height: auto;"><i class="fa-solid fa-right-from-bracket"></i> ${t("sessions_btn_terminate", "Terminate")}</button>`;
+                ? `<span style="color: var(--text-secondary); font-size: 13px;">${tHtml("sessions_current_session", "Current session")}</span>` 
+                : `<button class="btn danger-btn btn-terminate-session" data-ui-kind="action" data-ui-variant="danger" data-ui-size="sm" data-id="${s.session_id}" style="padding: 4px 8px; font-size: 12px; height: auto;"><i class="fa-solid fa-right-from-bracket"></i> ${tHtml("sessions_btn_terminate", "Terminate")}</button>`;
             
             tr.innerHTML = `
                 <td style="white-space: nowrap;"><strong>${s.ip_address}</strong>${currentBadge}</td>
@@ -71,7 +72,7 @@ export async function loadActiveSessions() {
         });
         
         // Add click listener for terminate buttons
-        document.querySelectorAll(".btn-terminate-session").forEach(btn => {
+        ui.all("settings.logs.terminateSessionButtons", tbody).forEach(btn => {
             btn.addEventListener("click", async (e) => {
                 const sid = e.currentTarget.getAttribute("data-id");
                 const confirmed = await showConfirmDialog(t("sessions_confirm_terminate", "Are you sure you want to terminate this session?"));
@@ -92,19 +93,19 @@ export async function loadActiveSessions() {
             });
         });
     } else {
-        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--danger-color);">${t("sessions_load_error", "Failed to load active sessions")}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--danger-color);">${tHtml("sessions_load_error", "Failed to load active sessions")}</td></tr>`;
     }
 }
 
 export function setupSecurityListeners() {
     // Смена логина и пароля
-    const btnSaveCredentials = document.getElementById("btn-save-credentials");
+    const btnSaveCredentials = ui.el("settings.security.saveCredentialsBtn");
     if (btnSaveCredentials) {
         btnSaveCredentials.addEventListener("click", async () => {
-            const currentPassword = document.getElementById("setting-cred-current-pwd").value;
-            const newUsername = document.getElementById("setting-cred-new-user").value.trim();
-            const newPassword = document.getElementById("setting-cred-new-pwd").value;
-            const confirmPassword = document.getElementById("setting-cred-confirm-pwd").value;
+            const currentPassword = ui.getValue("settings.security.credCurrentPwd") || "";
+            const newUsername = (ui.getValue("settings.security.credNewUser") || "").trim();
+            const newPassword = ui.getValue("settings.security.credNewPwd") || "";
+            const confirmPassword = ui.getValue("settings.security.credConfirmPwd") || "";
 
             if (!currentPassword) {
                 showToast(t("settings_current_password_required", "Введите текущий пароль"), "error");
@@ -133,10 +134,10 @@ export function setupSecurityListeners() {
 
             if (res && res.success) {
                 showToast(res.msg || t("settings_saved_toast", "Настройки успешно сохранены!"));
-                document.getElementById("setting-cred-current-pwd").value = "";
-                document.getElementById("setting-cred-new-pwd").value = "";
-                document.getElementById("setting-cred-confirm-pwd").value = "";
-                
+                ui.setValue("settings.security.credCurrentPwd", "");
+                ui.setValue("settings.security.credNewPwd", "");
+                ui.setValue("settings.security.credConfirmPwd", "");
+
                 setTimeout(async () => {
                     await apiFetch("/api/logout", { method: "POST" });
                     window.location.reload();
@@ -148,20 +149,19 @@ export function setupSecurityListeners() {
     }
 
     // 2FA Setup Panel Trigger
-    const btn2faSetupTrigger = document.getElementById("btn-2fa-setup-trigger");
+    const btn2faSetupTrigger = ui.el("settings.security.twoFaSetupTriggerBtn");
     if (btn2faSetupTrigger) {
         btn2faSetupTrigger.addEventListener("click", async () => {
-            const setupPanel = document.getElementById("2fa-setup-panel");
-            const disablePanel = document.getElementById("2fa-disable-panel");
+            const setupPanel = ui.el("settings.security.twoFaSetupPanel");
             if (!setupPanel) return;
 
-            setupPanel.style.display = "flex";
-            if (disablePanel) disablePanel.style.display = "none";
+            ui.show("settings.security.twoFaSetupPanel", { display: "flex" });
+            ui.hide("settings.security.twoFaDisablePanel");
 
             const res = await apiFetch("/api/settings/2fa/setup");
             if (res && res.success) {
-                document.getElementById("setting-2fa-secret").value = res.secret;
-                const qrContainer = document.getElementById("2fa-qrcode");
+                ui.setValue("settings.security.twoFaSecret", res.secret);
+                const qrContainer = ui.el("settings.security.twoFaQrCode");
                 if (qrContainer) {
                     qrContainer.innerHTML = "";
                     new QRCode(qrContainer, {
@@ -173,17 +173,16 @@ export function setupSecurityListeners() {
                 }
             } else {
                 showToast(res ? res.msg : t("settings_2fa_setup_error", "Не удалось настроить 2FA"), "error");
-                setupPanel.style.display = "none";
+                ui.hide("settings.security.twoFaSetupPanel");
             }
         });
     }
 
     // 2FA Enable Confirmation
-    const btn2faConfirm = document.getElementById("btn-2fa-confirm");
+    const btn2faConfirm = ui.el("settings.security.twoFaConfirmBtn");
     if (btn2faConfirm) {
         btn2faConfirm.addEventListener("click", async () => {
-            const codeInput = document.getElementById("setting-2fa-code-input");
-            const code = codeInput ? codeInput.value.trim() : "";
+            const code = (ui.getValue("settings.security.twoFaCodeInput") || "").trim();
 
             if (!code || code.length !== 6 || isNaN(code)) {
                 showToast(t("settings_2fa_code_invalid", "Введите корректный 6-значный код"), "error");
@@ -200,7 +199,7 @@ export function setupSecurityListeners() {
 
             if (res && res.success) {
                 showToast(res.msg || t("settings_2fa_enabled", "2FA успешно включена!"));
-                if (codeInput) codeInput.value = "";
+                ui.setValue("settings.security.twoFaCodeInput", "");
                 window.dispatchEvent(new CustomEvent("settings-refresh-requested"));
             } else {
                 showToast(res ? res.msg : t("settings_2fa_enable_error", "Ошибка при включении 2FA"), "error");
@@ -209,24 +208,16 @@ export function setupSecurityListeners() {
     }
 
     // 2FA Disable Trigger
-    const btn2faDisableTrigger = document.getElementById("btn-2fa-disable-trigger");
-    if (btn2faDisableTrigger) {
-        btn2faDisableTrigger.addEventListener("click", () => {
-            const setupPanel = document.getElementById("2fa-setup-panel");
-            const disablePanel = document.getElementById("2fa-disable-panel");
-            if (disablePanel) {
-                disablePanel.style.display = "flex";
-            }
-            if (setupPanel) setupPanel.style.display = "none";
-        });
-    }
+    ui.on("settings.security.twoFaDisableTriggerBtn", "click", () => {
+        ui.show("settings.security.twoFaDisablePanel", { display: "flex" });
+        ui.hide("settings.security.twoFaSetupPanel");
+    });
 
     // 2FA Disable Confirmation
-    const btn2faDisableConfirm = document.getElementById("btn-2fa-disable-confirm");
+    const btn2faDisableConfirm = ui.el("settings.security.twoFaDisableConfirmBtn");
     if (btn2faDisableConfirm) {
         btn2faDisableConfirm.addEventListener("click", async () => {
-            const codeInput = document.getElementById("setting-2fa-disable-code-input");
-            const code = codeInput ? codeInput.value.trim() : "";
+            const code = (ui.getValue("settings.security.twoFaDisableCodeInput") || "").trim();
 
             if (!code || code.length !== 6 || isNaN(code)) {
                 showToast(t("settings_2fa_code_invalid", "Введите корректный 6-значный код"), "error");
@@ -243,7 +234,7 @@ export function setupSecurityListeners() {
 
             if (res && res.success) {
                 showToast(res.msg || t("settings_2fa_disabled_toast", "2FA успешно отключена!"));
-                if (codeInput) codeInput.value = "";
+                ui.setValue("settings.security.twoFaDisableCodeInput", "");
                 window.dispatchEvent(new CustomEvent("settings-refresh-requested"));
             } else {
                 showToast(res ? res.msg : t("settings_2fa_disable_error", "Ошибка при отключении 2FA"), "error");

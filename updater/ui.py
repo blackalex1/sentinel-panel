@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import re
@@ -11,7 +12,63 @@ import socket
 import subprocess
 import sys
 import unicodedata
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+_UPDATER_LOCALE_CACHE: Dict[str, Tuple[float, Dict[str, str]]] = {}
+
+
+def _detect_updater_lang() -> str:
+    """Resolves active language without forcing DB initialization in CLI mode."""
+    for env_key in ("SENTINEL_LANG", "PANEL_LANG"):
+        val = str(os.environ.get(env_key, "") or "").strip().lower()
+        if val.startswith("en"):
+            return "en"
+        if val.startswith("ru"):
+            return "ru"
+    i18n_mod = sys.modules.get("backend.infra.i18n")
+    if i18n_mod is not None and hasattr(i18n_mod, "get_lang"):
+        try:
+            lang = str(i18n_mod.get_lang() or "").strip().lower()
+            if lang:
+                return lang
+        except Exception:
+            pass
+    for env_key in ("LC_ALL", "LANG"):
+        val = str(os.environ.get(env_key, "") or "").strip().lower()
+        if val.startswith("en"):
+            return "en"
+        if val.startswith("ru"):
+            return "ru"
+    return "ru"
+
+
+def ut(key: str, lang: Optional[str] = None, **kwargs: Any) -> str:
+    """Translates updater strings from panel/locales/<lang>.json['updater']."""
+    lang_code = (lang or _detect_updater_lang()).strip().lower() or "ru"
+    locales_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "locales")
+    path = os.path.join(locales_dir, f"{lang_code}.json")
+    if not os.path.isfile(path):
+        path = os.path.join(locales_dir, "ru.json")
+    table: Dict[str, str] = {}
+    try:
+        mtime = os.path.getmtime(path)
+        cached = _UPDATER_LOCALE_CACHE.get(path)
+        if cached and cached[0] == mtime:
+            table = cached[1]
+        else:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            table = data.get("updater", {}) if isinstance(data, dict) else {}
+            _UPDATER_LOCALE_CACHE[path] = (mtime, table)
+    except Exception:
+        table = {}
+    text = table.get(key, key)
+    if kwargs:
+        try:
+            return text.format(**kwargs)
+        except Exception:
+            return text
+    return text
 
 if sys.platform == "win32":
     try:
@@ -125,8 +182,8 @@ def check_root() -> None:
     """Verifies that the script is executed with root/sudo privileges on Linux/Unix systems."""
     if platform.system() != "Windows":
         if os.geteuid() != 0:
-            log_error("Для обновления требуются права root (sudo).")
-            print(f"\n  {YELLOW}Пожалуйста, запустите:{RESET} {BOLD}sudo ./update.sh{RESET}\n")
+            log_error(ut("root_required"))
+            print(f"\n  {YELLOW}{ut('run_as_root_hint')}{RESET} {BOLD}sudo ./update.sh{RESET}\n")
             sys.exit(1)
 
 

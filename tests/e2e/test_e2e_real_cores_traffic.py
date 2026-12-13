@@ -242,8 +242,9 @@ async def test_e2e_real_singbox_binary_traffic_and_untrusted_ip_audit_log(tmp_pa
                 "details": l.details
             } for l in db_logs]
 
+            event_ts = logs_list[0]["timestamp"] if logs_list else int(time.time())
             is_untrusted, history = check_new_ip_and_get_history(
-                user_email, "127.0.0.1", int(time.time()), logs_list, allowed_ips=db_client.allowed_ips
+                user_email, "127.0.0.1", event_ts, logs_list, allowed_ips=db_client.allowed_ips
             )
             assert is_untrusted is True, "Expected 127.0.0.1 to be flagged as UNTRUSTED since allowed_ips is 192.0.2.100"
 
@@ -345,7 +346,10 @@ async def test_e2e_real_xray_binary_traffic_and_untrusted_ip_audit_log(tmp_path)
         "outbounds": [
             {
                 "protocol": "freedom",
-                "tag": "direct"
+                "tag": "direct",
+                "settings": {
+                    "finalRules": [{"action": "allow", "ip": ["127.0.0.1/32", "::1/128"]}]
+                },
             }
         ]
     }
@@ -447,8 +451,9 @@ async def test_e2e_real_xray_binary_traffic_and_untrusted_ip_audit_log(tmp_path)
                 "details": l.details
             } for l in db_logs]
 
+            event_ts = logs_list[0]["timestamp"] if logs_list else int(time.time())
             is_untrusted, history = check_new_ip_and_get_history(
-                user_email, "127.0.0.1", int(time.time()), logs_list, allowed_ips=db_client.allowed_ips
+                user_email, "127.0.0.1", event_ts, logs_list, allowed_ips=db_client.allowed_ips
             )
             assert is_untrusted is True, "Expected 127.0.0.1 to be flagged as UNTRUSTED against whitelist"
 
@@ -646,8 +651,9 @@ async def test_e2e_real_hysteria_binary_traffic_and_untrusted_ip_audit_log(tmp_p
                 "details": l.details
             } for l in db_logs]
 
+            event_ts = logs_list[0]["timestamp"] if logs_list else int(time.time())
             is_untrusted, history = check_new_ip_and_get_history(
-                user_email, "127.0.0.1", int(time.time()), logs_list, allowed_ips=db_client.allowed_ips
+                user_email, "127.0.0.1", event_ts, logs_list, allowed_ips=db_client.allowed_ips
             )
             assert is_untrusted is True, "Expected 127.0.0.1 to be flagged as UNTRUSTED against whitelist"
 

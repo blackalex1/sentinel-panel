@@ -69,7 +69,6 @@ async def hysteria_client_auth(request: Request, payload: dict, secret: str = No
     # 1. Разрешаем доступ для локального ядра Hysteria или по валидному секрету
     client_host = request.client.host if request.client else None
     is_local = client_host in ("127.0.0.1", "::1", "localhost")
-    bot_token = backend.database.get_setting("telegram_bot_token")
 
     auth_header = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
     x_secret = request.headers.get("X-Secret", "").strip()
@@ -78,7 +77,7 @@ async def hysteria_client_auth(request: Request, payload: dict, secret: str = No
     if not is_local:
         import hmac
         internal_secret = backend.database.get_setting("hysteria_internal_secret")
-        valid_secrets = [s for s in [settings.API_TOKEN, bot_token, internal_secret] if s]
+        valid_secrets = [s for s in [internal_secret] if s]
         if not provided_secret or not any(hmac.compare_digest(provided_secret, s) for s in valid_secrets):
             return decoy_response()
 
@@ -100,13 +99,9 @@ async def hysteria_client_auth(request: Request, payload: dict, secret: str = No
         if ":" in auth_str:
             email_part, pass_part = auth_str.split(":", 1)
             client = session.query(ClientStats).filter_by(email=email_part, client_uuid_or_pwd=pass_part).first()
-            if not client:
-                client = session.query(ClientStats).filter_by(client_uuid_or_pwd=email_part).first()
             email = client.email if client else email_part
         else:
             client = session.query(ClientStats).filter_by(client_uuid_or_pwd=auth_str).first()
-            if not client:
-                client = session.query(ClientStats).filter_by(email=auth_str).first()
             email = client.email if client else auth_str
 
         if client and client.enable == 1:
@@ -142,6 +137,21 @@ async def hysteria_client_auth(request: Request, payload: dict, secret: str = No
                     ACTIVE_IP_CACHE[email] = {}
 
                 ip_map = ACTIVE_IP_CACHE[email]
+                # Merge active IPs persisted in SharedCache across workers
+                try:
+                    import json as _json
+                    from backend.database.crud.shared_cache import get_shared_cache
+                    raw_shared = get_shared_cache(f"active_ips:{email}")
+                    if raw_shared:
+                        shared_map = _json.loads(raw_shared)
+                        if isinstance(shared_map, dict):
+                            for s_ip, s_ts in shared_map.items():
+                                if isinstance(s_ts, (int, float)) and s_ts >= cutoff_ts:
+                                    if s_ts > ip_map.get(s_ip, 0):
+                                        ip_map[s_ip] = s_ts
+                except Exception as sc_err:
+                    logging.debug(f"SharedCache active_ips read failed: {sc_err}")
+
                 for ip in list(ip_map.keys()):
                     if ip_map[ip] < cutoff_ts:
                         del ip_map[ip]
@@ -154,6 +164,12 @@ async def hysteria_client_auth(request: Request, payload: dict, secret: str = No
                         return {"ok": False}
 
                 ip_map[client_ip] = now_ts
+                try:
+                    import json as _json
+                    from backend.database.crud.shared_cache import set_shared_cache
+                    set_shared_cache(f"active_ips:{email}", _json.dumps(ip_map), 180)
+                except Exception as sc_err:
+                    logging.debug(f"SharedCache active_ips write failed: {sc_err}")
 
                 # Register connection in Go sentinel-core session tracker
                 try:

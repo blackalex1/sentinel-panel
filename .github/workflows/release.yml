@@ -47,7 +47,32 @@ jobs:
 
           # Lowercase owner/repo for GHCR compatibility
           REPO_OWNER=$(echo "$REPO_OWNER_RAW" | tr '[:upper:]' '[:lower:]')
-          echo "IMAGE_NAME=ghcr.io/${REPO_OWNER}/sentinel-panel" >> $GITHUB_ENV
+          IMAGE_NAME="ghcr.io/${REPO_OWNER}/sentinel-panel"
+          echo "IMAGE_NAME=${IMAGE_NAME}" >> $GITHUB_ENV
+
+          if [[ "${RAW_VER,,}" =~ (beta|alpha|rc|dev|pre) ]]; then
+            IS_PRERELEASE="true"
+            MAKE_LATEST="false"
+            echo "Publishing PRE-RELEASE: tag=${RAW_VER}, version=${CLEAN_VER}"
+          else
+            IS_PRERELEASE="false"
+            MAKE_LATEST="true"
+            echo "Publishing STABLE RELEASE: tag=${RAW_VER}, version=${CLEAN_VER}"
+          fi
+          echo "IS_PRERELEASE=${IS_PRERELEASE}" >> $GITHUB_ENV
+          echo "MAKE_LATEST=${MAKE_LATEST}" >> $GITHUB_ENV
+
+          {
+            echo "DOCKER_TAGS<<EOF"
+            echo "${IMAGE_NAME}:${RAW_VER}"
+            echo "${IMAGE_NAME}:${CLEAN_VER}"
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              echo "${IMAGE_NAME}:beta"
+            else
+              echo "${IMAGE_NAME}:latest"
+            fi
+            echo "EOF"
+          } >> $GITHUB_ENV
 
       - name: Synchronize Version in Codebase
         shell: bash
@@ -83,10 +108,7 @@ jobs:
           push: true
           build-args: |
             PANEL_VERSION=${{ env.CLEAN_VERSION }}
-          tags: |
-            ${{ env.IMAGE_NAME }}:${{ env.RELEASE_TAG }}
-            ${{ env.IMAGE_NAME }}:${{ env.CLEAN_VERSION }}
-            ${{ env.IMAGE_NAME }}:latest
+          tags: ${{ env.DOCKER_TAGS }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -108,8 +130,8 @@ jobs:
               --exclude='tests' \
               --exclude='.coverage' \
               -czf "release-artifacts/${ARCHIVE_NAME}" \
-              VERSION backend/ frontend/ dist-react/ bot/ locales/ host/ installation/ \
-              docker-compose.yml Dockerfile docker-entrypoint.sh requirements.txt update.sh .env.example register_node.py README.md
+              VERSION backend/ frontend/ bot/ locales/ updater/ host/ installation/ \
+              docker-compose.yml Dockerfile docker-entrypoint.sh requirements.txt update.sh .env.example register_node.py README.md README.en.md
 
           echo "==> Preparing standalone deployment files..."
           cp VERSION release-artifacts/
@@ -129,6 +151,7 @@ jobs:
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: Sentinel Control Panel ${{ env.RELEASE_TAG }}
+          make_latest: ${{ env.MAKE_LATEST }}
           files: |
             release-artifacts/*.tar.gz
             release-artifacts/VERSION
@@ -140,4 +163,4 @@ jobs:
             release-artifacts/SHA256SUMS.txt
           generate_release_notes: true
           draft: false
-          prerelease: false
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}

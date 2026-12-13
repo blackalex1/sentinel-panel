@@ -1,0 +1,58 @@
+name: Sentinel Panel CI
+
+on:
+  push:
+    branches: [ main, dev, develop ]
+  pull_request:
+    branches: [ main, dev ]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Syntax & Test Suite
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: 'pip'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check shell script syntax
+        run: |
+          for f in installation/*.sh; do
+            bash -n "$f"
+          done
+
+      - name: Check frontend JavaScript syntax
+        run: |
+          find frontend/js -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: Fetch Sentinel-Core runtime binary & shared library
+        run: |
+          if [ -f VERSION ] && grep -qiE '(beta|alpha|rc|dev|pre)' VERSION; then
+            bash installation/fetch_core.sh bin --auto --beta
+          else
+            bash installation/fetch_core.sh bin --auto || bash installation/fetch_core.sh bin --auto --beta
+          fi
+          ls -lh bin/
+
+      - name: Run unit and integration tests
+        # tests/e2e spawns real xray/sing-box/hysteria binaries from bin/, which are not bundled in the repository.
+        run: pytest --ignore=tests/e2e

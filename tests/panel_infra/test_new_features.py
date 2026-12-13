@@ -135,7 +135,7 @@ def test_warp_registration_mock(client, monkeypatch):
         "reserved": [1, 2, 3]
     }
     
-    monkeypatch.setattr("backend.infra.warp.register_warp", lambda: mock_warp_data)
+    monkeypatch.setattr("backend.sentinel_core_bridge.register_warp_via_core", lambda: mock_warp_data)
     
     response = client.post("/api/routing/outbounds/generate-warp", headers=headers)
     assert response.status_code == 200

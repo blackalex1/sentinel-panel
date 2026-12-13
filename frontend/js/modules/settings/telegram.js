@@ -1,19 +1,20 @@
 import { apiFetch } from "../../api.js";
 import { showToast } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { t, tHtml } from "../../i18n.js";
+import { ui } from "../../../facade/index.js";
 
 export function setupTelegramListeners() {
-    const telegram2faEnableInput = document.getElementById("setting-telegram-2fa-enable");
+    const telegram2faEnableInput = ui.el("settings.security.telegramTwoFaEnable");
     if (telegram2faEnableInput) {
         telegram2faEnableInput.addEventListener("change", async (e) => {
             const isChecked = e.target.checked;
             telegram2faEnableInput.disabled = true;
-            
+
             if (isChecked) {
-                const telegramTokenInput = document.getElementById("setting-telegram-token");
-                const telegramAdminIdsInput = document.getElementById("setting-telegram-admin-ids");
-                const hasToken = telegramTokenInput && telegramTokenInput.value.trim() && telegramTokenInput.value.trim() !== "••••••••";
-                const hasAdminIds = telegramAdminIdsInput && telegramAdminIdsInput.value.trim();
+                const tokenVal = (ui.getValue("settings.telegram.token") || "").trim();
+                const adminIdsVal = (ui.getValue("settings.telegram.adminIds") || "").trim();
+                const hasToken = Boolean(tokenVal && tokenVal !== "••••••••");
+                const hasAdminIds = Boolean(adminIdsVal);
                 
                 if (!hasToken || !hasAdminIds) {
                     showToast(t("telegram_2fa_config_warning", "Внимание: Убедитесь, что настроили токен бота и ID администраторов в блоке интеграции ниже!"), "info");
@@ -39,19 +40,16 @@ export function setupTelegramListeners() {
     }
 
     // Card 2: Telegram Settings Save
-    const btnSaveTelegram = document.getElementById("btn-save-telegram");
+    const btnSaveTelegram = ui.el("settings.telegram.saveBtn");
     if (btnSaveTelegram) {
         btnSaveTelegram.addEventListener("click", async () => {
-            const telegramTokenInput = document.getElementById("setting-telegram-token");
-            const telegramToken = telegramTokenInput ? telegramTokenInput.value.trim() : "";
-            const telegramAdminIdsInput = document.getElementById("setting-telegram-admin-ids");
-            const telegramAdminIds = telegramAdminIdsInput ? telegramAdminIdsInput.value.trim() : "";
-            const telegram2faEnableInput = document.getElementById("setting-telegram-2fa-enable");
-            const telegram2faEnable = telegram2faEnableInput ? telegram2faEnableInput.checked : false;
-            const telegramBotEnableInput = document.getElementById("setting-telegram-bot-enable");
-            const telegramBotEnable = telegramBotEnableInput ? telegramBotEnableInput.checked : true;
-            const telegramClientEventsEnableInput = document.getElementById("setting-telegram-client-events-enable");
-            const telegramClientEventsEnable = telegramClientEventsEnableInput ? telegramClientEventsEnableInput.checked : true;
+            const telegramToken = (ui.getValue("settings.telegram.token") || "").trim();
+            const telegramAdminIds = (ui.getValue("settings.telegram.adminIds") || "").trim();
+            const telegram2faEnable = Boolean(ui.getValue("settings.security.telegramTwoFaEnable"));
+            const botEl = ui.el("settings.telegram.botEnable");
+            const telegramBotEnable = botEl ? botEl.checked : true;
+            const eventsEl = ui.el("settings.telegram.clientEventsEnable");
+            const telegramClientEventsEnable = eventsEl ? eventsEl.checked : true;
 
             btnSaveTelegram.disabled = true;
             const res = await apiFetch("/api/settings/update", {
@@ -77,12 +75,12 @@ export function setupTelegramListeners() {
     }
 
     // Card 2: Telegram Bot Restart
-    const btnRestartTelegramBot = document.getElementById("btn-restart-telegram-bot");
+    const btnRestartTelegramBot = ui.el("settings.telegram.restartBotBtn");
     if (btnRestartTelegramBot) {
         btnRestartTelegramBot.addEventListener("click", async () => {
             btnRestartTelegramBot.disabled = true;
             const originalText = btnRestartTelegramBot.innerHTML;
-            btnRestartTelegramBot.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${t("loading", "Ожидание...")}`;
+            btnRestartTelegramBot.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${tHtml("loading", "Ожидание...")}`;
             
             const res = await apiFetch("/api/system/telegram/restart", { method: "POST" });
             btnRestartTelegramBot.disabled = false;
@@ -97,10 +95,10 @@ export function setupTelegramListeners() {
     }
 
     // Telegram Bot Token visibility toggle & dynamic fetching
-    const btnToggleTelegramToken = document.getElementById("btn-toggle-telegram-token");
+    const btnToggleTelegramToken = ui.el("settings.telegram.toggleTokenBtn");
     if (btnToggleTelegramToken) {
         btnToggleTelegramToken.addEventListener("click", async () => {
-            const tokenInput = document.getElementById("setting-telegram-token");
+            const tokenInput = ui.el("settings.telegram.token");
             if (!tokenInput) return;
             
             const isPassword = tokenInput.type === "password";

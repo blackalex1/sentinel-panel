@@ -1,0 +1,87 @@
+<!-- Obsidian Glass Theme: Inbounds Screen -->
+<section id="tab-inbounds" class="tab-content" data-ui="inbounds.root" data-ui-kind="tab">
+    <div class="panel">
+        <div class="panel-header" style="margin-bottom: 0;">
+            <div class="panel-title">
+                <i class="fa-solid fa-diagram-project text-indigo"></i>
+                <span data-i18n="nav_inbounds">Подключения</span>
+            </div>
+
+            <div class="toolbar-group">
+                <input
+                    id="inbounds-search"
+                    type="text"
+                    class="glass-input"
+                    data-ui="inbounds.searchInput"
+                    data-ui-kind="field"
+                    data-ui-control="text"
+                    data-i18n-placeholder="inbounds_search_placeholder"
+                    placeholder="Поиск подключений..."
+                    style="width: 220px;"
+                />
+
+                <div class="custom-select-wrapper compact-select" style="min-width: 170px;">
+                    <select id="inbounds-sort" class="glass-select compact-select" data-ui="inbounds.sortSelect" data-ui-kind="field" data-ui-control="select">
+                        <option value="id_asc" data-i18n="sort_id_asc">ID (По умолчанию)</option>
+                        <option value="remark_asc" data-i18n="sort_remark_asc">Имя (А-Я)</option>
+                        <option value="remark_desc" data-i18n="sort_remark_desc">Имя (Я-А)</option>
+                        <option value="port_asc" data-i18n="sort_port_asc">Порт (Возр.)</option>
+                        <option value="port_desc" data-i18n="sort_port_desc">Порт (Убыв.)</option>
+                        <option value="traffic_desc" data-i18n="sort_traffic_desc">Трафик (Макс.)</option>
+                        <option value="protocol_asc" data-i18n="sort_proto_asc">Протокол</option>
+                    </select>
+                </div>
+
+                <button
+                    type="button"
+                    id="add-inbound-btn"
+                    class="btn primary-btn"
+                    data-ui="inbounds.addBtn"
+                    data-ui-kind="action"
+                    data-ui-variant="primary"
+                 data-ui-size="md">
+                    <i class="fa-solid fa-plus"></i>
+                    <span data-i18n="inbounds_add_btn">Создать подключение</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="inbounds-list" class="block-list" data-ui="inbounds.list" data-ui-kind="list"></div>
+
+    <template data-ui="inbounds.cardTemplate" data-ui-kind="template">
+        <article class="block-item">
+            <div class="block-item-main">
+                <label class="switch-toggle">
+                    <input type="checkbox" data-action="toggle-inbound" />
+                    <span class="switch-slider"></span>
+                </label>
+                <span class="block-item-tag" data-slot="remark"></span>
+                <span class="proto-tag" data-slot="protocol"></span>
+                <span class="cond-chip mono" data-slot="core"></span>
+            </div>
+
+            <div class="block-item-meta">
+                <span class="cond-chip mono">:<strong data-slot="port"></strong></span>
+                <span class="mono text-muted">
+                    <i class="fa-solid fa-arrow-up text-indigo"></i> <span data-slot="up"></span>
+                    <span class="text-subtle">/</span>
+                    <i class="fa-solid fa-arrow-down text-success"></i> <span data-slot="down"></span>
+                </span>
+
+                <button type="button" class="btn secondary-btn" data-action="open-clients">
+                    <i class="fa-solid fa-users"></i>
+                    <span data-slot="clientsCount">0</span>
+                </button>
+
+                <button type="button" class="table-action-btn edit-btn" data-action="edit-inbound" data-i18n-title="edit" title="Редактировать">
+                    <i class="fa-regular fa-pen-to-square"></i>
+                </button>
+
+                <button type="button" class="table-action-btn delete-btn" data-action="delete-inbound" data-i18n-title="delete" title="Удалить">
+                    <i class="fa-regular fa-trash-can"></i>
+                </button>
+            </div>
+        </article>
+    </template>
+</section>

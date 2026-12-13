@@ -51,8 +51,36 @@ def check_auth(request: Request) -> bool:
         
     return False
 
+def _is_valid_ws_origin(websocket) -> bool:
+    """Validate browser Origin header on WebSocket upgrade to mitigate CSWSH."""
+    origin = websocket.headers.get("origin")
+    if origin is None:
+        return True
+    raw_origin = origin.strip().lower()
+    if not raw_origin or raw_origin == "null":
+        return False
+    from urllib.parse import urlparse
+    parsed = urlparse(raw_origin)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    host_header = (websocket.headers.get("x-forwarded-host") or websocket.headers.get("host") or "").strip().lower()
+    if not host_header:
+        return False
+    if "," in host_header:
+        host_header = host_header.split(",", 1)[0].strip()
+    if parsed.netloc == host_header:
+        return True
+    # Allow matching hostname when reverse proxy strips standard ports
+    origin_host = (parsed.hostname or "").lower()
+    req_host = host_header.split(":", 1)[0].strip("[]").lower()
+    return bool(origin_host and origin_host == req_host)
+
+
 def check_ws_auth(websocket) -> bool:
-    """Криптографически проверяет авторизацию WebSocket-соединения перед accept()"""
+    """Криптографически проверяет авторизацию и Origin WebSocket-соединения перед accept()."""
+    if not _is_valid_ws_origin(websocket):
+        return False
+
     # 1. Проверка Bearer Token
     token = websocket.query_params.get("token") or websocket.query_params.get("csrf_token") or ""
     auth_header = websocket.headers.get("Authorization", "")
@@ -61,11 +89,12 @@ def check_ws_auth(websocket) -> bool:
     if settings.API_TOKEN and token and hmac.compare_digest(token, settings.API_TOKEN):
         return True
 
-    # 2. Проверка Token через Session / CSRF Cache
+    # 2. Проверка Token через Session / CSRF Cache (с проверкой TTL)
     if token:
+        now_ts = int(time.time())
         from backend.database import get_session_db
         db_sess = get_session_db(token)
-        if db_sess and db_sess.get("expires_at", 0) > int(time.time()):
+        if db_sess and db_sess.get("expires_at", 0) > now_ts:
             return True
         from backend.models import SharedCache
         from backend.database import db_session
@@ -73,7 +102,8 @@ def check_ws_auth(websocket) -> bool:
             with db_session() as session:
                 cached = session.query(SharedCache).filter(
                     SharedCache.key.like("csrf:%"),
-                    SharedCache.value == token
+                    SharedCache.value == token,
+                    (SharedCache.expires_at.is_(None) | (SharedCache.expires_at > now_ts)),
                 ).first()
                 if cached:
                     return True

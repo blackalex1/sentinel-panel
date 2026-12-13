@@ -1,15 +1,21 @@
 import { apiFetch } from "../../api.js";
 import { showToast, showConfirmDialog } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { t, tHtml } from "../../i18n.js";
 import { loadWarpStatus } from "./status.js";
+import { ui } from "../../../facade/index.js";
+
+function toastWarpFailure(res, fallbackMsg) {
+    const tone = (res && (res.warning || res.mock_mode || res.agent_unavailable)) ? "warning" : "error";
+    showToast((res && res.msg) ? res.msg : fallbackMsg, tone);
+}
 
 export function setupWarpListeners() {
-    const btnWarpInstall = document.getElementById("btn-warp-install");
+    const btnWarpInstall = ui.el("settings.system.warpInstallBtn");
     if (btnWarpInstall) {
         btnWarpInstall.addEventListener("click", async () => {
             btnWarpInstall.disabled = true;
             const originalText = btnWarpInstall.innerHTML;
-            btnWarpInstall.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${t("settings_warp_installing", "Установка...")}`;
+            btnWarpInstall.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${tHtml("settings_warp_installing", "Установка...")}`;
             
             const res = await apiFetch("/api/system/warp/install", { method: "POST" });
             btnWarpInstall.disabled = false;
@@ -19,17 +25,17 @@ export function setupWarpListeners() {
                 showToast(t("settings_warp_toast_install_success", "Cloudflare WARP успешно установлен!"));
                 await loadWarpStatus();
             } else {
-                showToast(res ? res.msg : t("toast_warp_install_fail", "Не удалось установить WARP"), "error");
+                toastWarpFailure(res, t("toast_warp_install_fail", "Не удалось установить WARP"));
             }
         });
     }
 
-    const btnWarpConnect = document.getElementById("btn-warp-connect");
+    const btnWarpConnect = ui.el("settings.system.warpConnectBtn");
     if (btnWarpConnect) {
         btnWarpConnect.addEventListener("click", async () => {
             btnWarpConnect.disabled = true;
             const originalText = btnWarpConnect.innerHTML;
-            btnWarpConnect.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${t("settings_warp_connecting", "Подключение...")}`;
+            btnWarpConnect.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${tHtml("settings_warp_connecting", "Подключение...")}`;
             
             const res = await apiFetch("/api/system/warp/connect", { method: "POST" });
             btnWarpConnect.disabled = false;
@@ -39,12 +45,12 @@ export function setupWarpListeners() {
                 showToast(t("settings_warp_toast_connect_success", "WARP успешно подключен!"));
                 await loadWarpStatus();
             } else {
-                showToast(res ? res.msg : t("toast_warp_connect_fail", "Не удалось подключить WARP"), "error");
+                toastWarpFailure(res, t("toast_warp_connect_fail", "Не удалось подключить WARP"));
             }
         });
     }
 
-    const btnWarpDisconnect = document.getElementById("btn-warp-disconnect");
+    const btnWarpDisconnect = ui.el("settings.system.warpDisconnectBtn");
     if (btnWarpDisconnect) {
         btnWarpDisconnect.addEventListener("click", async () => {
             const rules = window.warpDependentRules || [];
@@ -68,7 +74,7 @@ export function setupWarpListeners() {
             
             btnWarpDisconnect.disabled = true;
             const originalText = btnWarpDisconnect.innerHTML;
-            btnWarpDisconnect.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${t("settings_warp_disconnecting", "Отключение...")}`;
+            btnWarpDisconnect.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${tHtml("settings_warp_disconnecting", "Отключение...")}`;
             
             const res = await apiFetch("/api/system/warp/disconnect", { method: "POST" });
             btnWarpDisconnect.disabled = false;
@@ -78,12 +84,12 @@ export function setupWarpListeners() {
                 showToast(t("settings_warp_toast_disconnect_success", "WARP успешно отключен!"));
                 await loadWarpStatus();
             } else {
-                showToast(res ? res.msg : t("toast_warp_disconnect_fail", "Не удалось отключить WARP"), "error");
+                toastWarpFailure(res, t("toast_warp_disconnect_fail", "Не удалось отключить WARP"));
             }
         });
     }
 
-    const btnWarpUninstall = document.getElementById("btn-warp-uninstall");
+    const btnWarpUninstall = ui.el("settings.system.warpUninstallBtn");
     if (btnWarpUninstall) {
         btnWarpUninstall.addEventListener("click", async () => {
             const rules = window.warpDependentRules || [];
@@ -117,7 +123,7 @@ export function setupWarpListeners() {
             
             btnWarpUninstall.disabled = true;
             const originalText = btnWarpUninstall.innerHTML;
-            btnWarpUninstall.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${t("settings_warp_uninstalling", "Удаление...")}`;
+            btnWarpUninstall.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${tHtml("settings_warp_uninstalling", "Удаление...")}`;
             
             const res = await apiFetch("/api/system/warp/uninstall", { method: "POST" });
             btnWarpUninstall.disabled = false;
@@ -127,16 +133,15 @@ export function setupWarpListeners() {
                 showToast(t("settings_warp_toast_uninstall_success", "Cloudflare WARP успешно удален!"));
                 await loadWarpStatus();
             } else {
-                showToast(res ? res.msg : t("toast_warp_uninstall_fail", "Не удалось удалить WARP"), "error");
+                toastWarpFailure(res, t("toast_warp_uninstall_fail", "Не удалось удалить WARP"));
             }
         });
     }
 
-    const btnWarpApplyKey = document.getElementById("btn-warp-apply-key");
+    const btnWarpApplyKey = ui.el("settings.system.warpApplyKeyBtn");
     if (btnWarpApplyKey) {
         btnWarpApplyKey.addEventListener("click", async () => {
-            const licenseInput = document.getElementById("settings-warp-license");
-            const key = licenseInput ? licenseInput.value.trim() : "";
+            const key = (ui.getValue("settings.system.warpLicenseInput") || "").trim();
             if (!key) {
                 showToast(t("toast_warp_key_required", "Пожалуйста, введите лицензионный ключ WARP+"), "error");
                 return;
@@ -144,7 +149,7 @@ export function setupWarpListeners() {
             
             btnWarpApplyKey.disabled = true;
             const originalText = btnWarpApplyKey.innerHTML;
-            btnWarpApplyKey.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${t("settings_warp_registering", "Регистрация...")}`;
+            btnWarpApplyKey.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${tHtml("settings_warp_registering", "Регистрация...")}`;
             
             const res = await apiFetch("/api/system/warp/register", {
                 method: "POST",
@@ -158,12 +163,12 @@ export function setupWarpListeners() {
                 showToast(t("settings_warp_toast_register_success", "Лицензионный ключ успешно применен!"));
                 await loadWarpStatus();
             } else {
-                showToast(res ? res.msg : t("toast_warp_key_fail", "Не удалось применить лицензионный ключ"), "error");
+                toastWarpFailure(res, t("toast_warp_key_fail", "Не удалось применить лицензионный ключ"));
             }
         });
     }
 
-    const btnWarpRegisterFree = document.getElementById("btn-warp-register-free");
+    const btnWarpRegisterFree = ui.el("settings.system.warpRegisterFreeBtn");
     if (btnWarpRegisterFree) {
         btnWarpRegisterFree.addEventListener("click", async () => {
             const confirmed = await showConfirmDialog({
@@ -177,7 +182,7 @@ export function setupWarpListeners() {
             }
             btnWarpRegisterFree.disabled = true;
             const originalText = btnWarpRegisterFree.innerHTML;
-            btnWarpRegisterFree.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${t("settings_warp_registering", "Сброс...")}`;
+            btnWarpRegisterFree.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${tHtml("settings_warp_registering", "Сброс...")}`;
             
             const res = await apiFetch("/api/system/warp/register", {
                 method: "POST",
@@ -191,7 +196,7 @@ export function setupWarpListeners() {
                 showToast(t("settings_warp_toast_register_success", "Регистрация бесплатного аккаунта выполнена!"));
                 await loadWarpStatus();
             } else {
-                showToast(res ? res.msg : t("toast_warp_free_fail", "Не удалось зарегистрировать бесплатный аккаунт"), "error");
+                toastWarpFailure(res, t("toast_warp_free_fail", "Не удалось зарегистрировать бесплатный аккаунт"));
             }
         });
     }

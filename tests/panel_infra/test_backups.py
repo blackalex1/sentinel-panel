@@ -55,7 +55,7 @@ def test_encrypted_backup_restore():
     
     try:
         backup_str = create_backup_dump()
-        assert backup_str.startswith("enc1:")
+        assert backup_str.startswith("enc:v2:aes-gcm:")
         
         # Test decryption fails with wrong password
         try:

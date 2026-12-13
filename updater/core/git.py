@@ -22,6 +22,7 @@ from .common import (
     log_success,
     log_warn,
     run_command,
+    ut,
 )
 
 
@@ -75,7 +76,7 @@ class GitManager:
             pop_res = run_command(["git", "stash", "pop"], cwd=self.project_dir, capture=True, check=False)
             if getattr(pop_res, "returncode", 0) != 0:
                 if warn_on_conflict:
-                    log_warn("Авто-восстановление локальных изменений конфликтует с обновлением (оставлен чистый код из Git, изменения в stash).")
+                    log_warn(ut("git_stash_conflict"))
                 run_command(["git", "reset", "--hard", "HEAD"], cwd=self.project_dir, capture=True, check=False)
         except Exception:
             pass
@@ -84,11 +85,11 @@ class GitManager:
         """Pulls latest updates from Git origin or fallback mirrors. Returns True if new commits were pulled."""
         if not shutil.which("git") or not os.path.isdir(os.path.join(self.project_dir, ".git")):
             if not silent_if_uptodate:
-                log_warn("Директория .git не найдена. Пропуск обновления через Git.")
+                log_warn(ut("git_dir_missing"))
             return False
 
         if not silent_if_uptodate:
-            log_info("Проверка и получение обновлений Git...")
+            log_info(ut("git_checking"))
 
         # Ignore chmod/filemode differences created inside containers
         try:
@@ -102,7 +103,7 @@ class GitManager:
             status = run_command(["git", "status", "--porcelain"], cwd=self.project_dir, capture=True, check=False).stdout.strip()
             if status:
                 if not silent_if_uptodate:
-                    log_warn("Обнаружены локальные изменения. Сохранение во временный stash...")
+                    log_warn(ut("git_stashing_changes"))
                 run_command(["git", "stash", "push", "-m", "sentinel-updater-autostash"], cwd=self.project_dir, check=False)
                 stashed = True
         except Exception:
@@ -167,9 +168,9 @@ class GitManager:
 
         if not pull_success:
             if not silent_if_uptodate:
-                log_warn("Не удалось загрузить новые коммиты из Git (используется текущая локальная версия).")
+                log_warn(ut("git_fetch_failed"))
                 if last_fetch_err:
-                    log_warn(f"Причина Git fetch: {last_fetch_err}")
+                    log_warn(ut("git_fetch_reason", reason=last_fetch_err))
             if stashed:
                 self._restore_stash(warn_on_conflict=False)
             return False
@@ -185,12 +186,12 @@ class GitManager:
             pass
 
         if old_commit and new_commit and old_commit != new_commit:
-            log_success(f"Кодовая база обновлена: {BOLD}{old_commit[:7]} → {new_commit[:7]}{RESET}")
+            log_success(f"{ut('git_updated_range')} {BOLD}{old_commit[:7]} → {new_commit[:7]}{RESET}")
             self.display_changelog(from_commit=old_commit, to_commit=new_commit)
             return True
         else:
             if not silent_if_uptodate:
-                log_success("Кодовая база уже актуальна (Up to date).")
+                log_success(ut("git_already_uptodate"))
                 self.display_changelog(max_commits=3)
             return False
 
@@ -213,7 +214,7 @@ class GitManager:
             ).stdout.strip()
 
             if from_commit and to_commit and from_commit != to_commit:
-                print(f"\n  {CYAN}📝 Список изменений ({BOLD}{from_commit[:7]} → {to_commit[:7]}{RESET}{CYAN}):{RESET}")
+                print(f"\n  {CYAN}📝 {ut('git_changes_list')} ({BOLD}{from_commit[:7]} → {to_commit[:7]}{RESET}{CYAN}):{RESET}")
                 log_cmd = [
                     "git", "-c", "safe.directory=*", "log",
                     "--pretty=format:%h %s (%cr)",
@@ -225,7 +226,7 @@ class GitManager:
                     f"{from_commit}..{to_commit}"
                 ]
             else:
-                print(f"\n  {CYAN}📝 Недавние изменения в кодовой базе (текущая: {BOLD}{current_head}{RESET}{CYAN}):{RESET}")
+                print(f"\n  {CYAN}📝 {ut('git_recent_changes')} {BOLD}{current_head}{RESET}{CYAN}):{RESET}")
                 log_cmd = [
                     "git", "-c", "safe.directory=*", "log",
                     f"-n", str(max_commits),
@@ -248,7 +249,7 @@ class GitManager:
 
             diff_out = run_command(diff_cmd, cwd=self.project_dir, capture=True, check=False).stdout.strip()
             if diff_out:
-                print(f"\n  {WHITE}{BOLD}📊 Статистика изменений файлов ({GREEN}+{RESET}/{RED}-{RESET}):{RESET}")
+                print(f"\n  {WHITE}{BOLD}📊 {ut('git_diff_stats')} ({GREEN}+{RESET}/{RED}-{RESET}):{RESET}")
                 for line in diff_out.splitlines():
                     print(f"    {line}")
             print("")

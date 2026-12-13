@@ -30,6 +30,7 @@ services:
       - ./bin:/app/bin
       - ./backups:/app/backups
       - ./frontend/decoy:/app/frontend/decoy
+      - ./frontend/themes:/app/frontend/themes
       - ./updater:/app/updater
       - ./VERSION:/app/VERSION:ro
       - /var/run/sentinel:/var/run/sentinel

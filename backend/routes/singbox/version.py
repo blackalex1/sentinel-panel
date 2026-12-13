@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, Request
 import backend.routes.singbox
 from backend.auth import decoy_response
@@ -8,10 +9,7 @@ from backend.cores.singbox import (
 
 router = APIRouter()
 
-@router.get("/api/singbox/version")
-async def singbox_version(request: Request, include_prerelease: bool = False):
-    if not backend.routes.singbox.check_auth(request):
-        return decoy_response()
+def _fetch_singbox_version_payload(include_prerelease: bool) -> dict:
     info = get_latest_singbox_version_info(include_prerelease=include_prerelease)
     releases = get_singbox_releases(include_prerelease=include_prerelease)
     current_installed = get_installed_singbox_version()
@@ -37,8 +35,23 @@ async def singbox_version(request: Request, include_prerelease: bool = False):
         "latest": latest_ver,
         "download_url": download_url,
         "is_prerelease": is_pre,
-        "versions": releases
+        "versions": releases,
     }
+
+
+@router.get("/api/singbox/version")
+async def singbox_version(request: Request, include_prerelease: bool = False):
+    if not backend.routes.singbox.check_auth(request):
+        return decoy_response()
+    return await asyncio.to_thread(_fetch_singbox_version_payload, include_prerelease)
+
+
+def _apply_singbox_update(download_url: str) -> str:
+    stop_singbox()
+    version = download_singbox_core(download_url=download_url)
+    start_singbox()
+    return version
+
 
 @router.post("/api/singbox/update")
 async def singbox_update(request: Request, payload: dict):
@@ -47,10 +60,8 @@ async def singbox_update(request: Request, payload: dict):
 
     download_url = payload.get("download_url")
     try:
-        stop_singbox()
-        version = download_singbox_core(download_url)
-        start_singbox()
+        version = await asyncio.to_thread(_apply_singbox_update, download_url)
         return {"success": True, "version": version}
     except Exception as e:
-        start_singbox()
+        await asyncio.to_thread(start_singbox)
         return {"success": False, "msg": str(e)}

@@ -56,6 +56,13 @@ def sync_warp_outbound_state(warp_connected: bool):
             logging.info("Xray config regenerated and core restarted successfully after WARP sync.")
         except Exception as e:
             logging.error(f"Failed to restart Xray during WARP sync: {e}")
+        try:
+            from backend.cores.singbox import is_singbox_running, write_singbox_config, restart_singbox
+            if is_singbox_running():
+                write_singbox_config(force=True)
+                restart_singbox()
+        except Exception as e:
+            logging.error(f"Failed to restart Sing-box during WARP sync: {e}")
 
 
 @router.get("/api/system/warp/status")
@@ -68,7 +75,7 @@ async def get_warp_status_api(request: Request):
         status = {}
         
     # Синхронизируем состояние БД в зависимости от статуса хоста
-    if "connected" in status:
+    if "connected" in status and not status.get("agent_unavailable"):
         sync_warp_outbound_state(status["connected"])
         
     # Добавляем сохраненную лицензию из БД, если на хосте она пустая или не установлена
@@ -96,7 +103,7 @@ async def install_warp_api(request: Request):
     if not backend.routes.system.check_auth(request):
         return backend.routes.system.decoy_response()
         
-    res = host_client.send_command("install_warp", timeout=180.0)
+    res = host_client.send_command("install_warp", timeout=600.0)
     
     from backend.alerts.audit import log_action, get_actor_username
     actor = get_actor_username(request)

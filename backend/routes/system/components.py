@@ -1,44 +1,56 @@
-import os
-from pathlib import Path
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
 from backend.auth import check_auth, decoy_response
-from backend.config import FRONTEND_DIR
+from backend.infra.themes import (
+    get_bundled_components,
+    get_theme_manifest,
+    list_themes,
+    resolve_theme_id,
+)
 
 router = APIRouter()
 
-_COMPONENTS_CACHE = {}
 
-@router.get("/api/components/bundle")
-async def get_components_bundle(request: Request):
-    """Returns bundled HTML components in a single payload to eliminate waterfall network requests."""
-    if not check_auth(request):
-        return decoy_response()
-
-    global _COMPONENTS_CACHE
-    if _COMPONENTS_CACHE and not request.query_params.get("nocache"):
-        components = _COMPONENTS_CACHE
-    else:
-        components = {}
-        comp_dir = FRONTEND_DIR / "components"
-        if comp_dir.exists():
-            for root, _, files in os.walk(comp_dir):
-                for file in files:
-                    if file.endswith(".html"):
-                        full_path = Path(root) / file
-                        rel_path = full_path.relative_to(FRONTEND_DIR).as_posix()
-                        try:
-                            with open(full_path, "r", encoding="utf-8") as f:
-                                components[rel_path] = f.read()
-                        except Exception:
-                            pass
-        _COMPONENTS_CACHE = components
-
-    from fastapi.responses import JSONResponse
+@router.get("/api/themes")
+async def list_ui_themes(request: Request):
+    """Returns discovered UI theme packs and active theme metadata (safe public UI catalog)."""
+    requested = request.query_params.get("theme") or request.cookies.get("sentinel_ui_theme")
+    active_theme_id = resolve_theme_id(requested)
     return JSONResponse(
-        content={"success": True, "components": components},
+        content={
+            "success": True,
+            "active_theme": active_theme_id,
+            "theme": get_theme_manifest(active_theme_id),
+            "themes": list_themes(),
+        },
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "Pragma": "no-cache",
-            "Expires": "0"
-        }
+            "Expires": "0",
+        },
+    )
+
+
+@router.get("/api/components/bundle")
+async def get_components_bundle(request: Request):
+    """Returns bundled HTML components with active theme overlays in a single payload."""
+    if not check_auth(request):
+        return decoy_response()
+
+    requested = request.query_params.get("theme") or request.cookies.get("sentinel_ui_theme")
+    nocache = bool(request.query_params.get("nocache"))
+    active_theme, components = get_bundled_components(requested, nocache=nocache)
+
+    return JSONResponse(
+        content={
+            "success": True,
+            "theme": active_theme,
+            "components": components,
+        },
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
     )

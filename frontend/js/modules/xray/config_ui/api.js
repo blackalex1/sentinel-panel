@@ -12,6 +12,8 @@ export async function saveXrayConfigToServer() {
         showToast(t("config_saved_success", "Конфигурация успешно сохранена и ядро перезапущено!"));
         window.dispatchEvent(new CustomEvent("xray-config-saved"));
     } else {
-        throw new Error(res ? res.msg : t("config_save_error", "Ошибка при сохранении конфигурации"));
+        const msg = (res && (res.error || res.msg)) || t("config_save_error", "Ошибка при сохранении конфигурации");
+        showToast(msg, "error");
+        throw new Error(msg);
     }
 }

@@ -1,45 +1,43 @@
 import { apiFetch } from "./api.js";
 import { showToast } from "./ui.js";
-import { loadBbrStatus } from "./dashboard.js";
 import { t } from "./i18n.js";
-import { loadHysteriaCoreInfo, loadHysteriaLogs, setupHysteriaListeners } from "./hysteria.js";
-import { loadOutbounds, loadRoutingRules, setupRoutingListeners } from "./routing.js";
-import { setupSslListeners } from "./modules/settings/ssl.js";
-import { switchTab, currentTab } from "./modules/router.js";
-import { setupSettingsListeners, loadSettings, checkPanelUpdates, checkCoreUpdates } from "./modules/settings/index.js";
-import { setupInboundListeners, loadInbounds, toggleInbound, deleteInbound, openEditInboundModal } from "./inbound-modal.js";
-import { setupClientListeners, openClientsModal, setLoadInboundsCallback } from "./clients.js";
-
-import { loadXrayConfig, setupXrayConfigListeners } from "./modules/xray/index.js";
-import { loadCoreInfo, loadLogs, setupXrayCoreListeners, setupGeoListeners } from "./modules/xray/index.js";
-import { setupSingboxCoreListeners } from "./modules/singbox/core.js";
+import { ui } from "../facade/index.js";
+import { switchTab } from "./modules/router.js";
+import { ensureInboundsReady, ensureClientsReady } from "./modules/tab_loaders.js";
 import { openGlobalTrafficDetailsModal } from "./modules/dashboard/traffic_modal.js";
 import { initServerMascot } from "./modules/dashboard/metrics.js";
 
 export async function initPanel() {
-    // Expose functions to window scope for HTML inline events compatibility
-    window.openClientsModal = openClientsModal;
-    window.deleteInbound = deleteInbound;
-    window.toggleInbound = toggleInbound;
-    window.openEditInboundModal = openEditInboundModal;
+    // Expose lazy-backed handlers on window scope for HTML templates and row callbacks
+    window.openClientsModal = async (inboundId) => {
+        const mod = await ensureClientsReady();
+        return mod.openClientsModal(inboundId);
+    };
+    window.deleteInbound = async (id) => {
+        const mod = await ensureInboundsReady();
+        return mod.deleteInbound(id);
+    };
+    window.toggleInbound = async (id, state) => {
+        const mod = await ensureInboundsReady();
+        return mod.toggleInbound(id, state);
+    };
+    window.openEditInboundModal = async (id) => {
+        const mod = await ensureInboundsReady();
+        return mod.openEditInboundModal(id);
+    };
     window.openGlobalTrafficDetailsModal = openGlobalTrafficDetailsModal;
 
     setupAuthorizedEventListeners();
-    setLoadInboundsCallback(loadInbounds);
     initServerMascot();
 
-    const initialDataPromise = switchTab("dashboard", loadInbounds, loadCoreInfo, loadLogs);
-    loadBbrStatus();
-
+    const initialDataPromise = switchTab("dashboard");
 
     // Загружаем имя администратора для отображения в сайдбаре
-
     const settingsPromise = (async () => {
         try {
             const res = await apiFetch("/api/settings");
             if (res && res.admin_username) {
-                const navUser = document.getElementById("nav-username");
-                if (navUser) navUser.innerText = res.admin_username;
+                ui.setText("nav.usernameDisplay", res.admin_username);
             }
         } catch (e) {
             console.error("Failed to load admin username", e);
@@ -50,11 +48,12 @@ export async function initPanel() {
 }
 
 function setupAuthorizedEventListeners() {
-    document.querySelectorAll(".nav-item").forEach(item => {
-        item.addEventListener("click", () => switchTab(item.getAttribute("data-tab"), loadInbounds, loadCoreInfo, loadLogs));
+    ui.on("nav.items", "click", (e) => {
+        const item = e.currentTarget;
+        switchTab(item.getAttribute("data-tab"));
     });
-    
-    document.getElementById("logout-btn").addEventListener("click", async () => {
+
+    ui.on("nav.logoutBtn", "click", async () => {
         await apiFetch("/api/logout", { method: "POST" });
         location.reload();
     });
@@ -88,7 +87,7 @@ function setupAuthorizedEventListeners() {
         const closeBtn = e.target.closest ? e.target.closest(".close-modal-btn") : null;
         if (closeBtn) {
             const modal = closeBtn.closest(".modal");
-            if (modal) modal.classList.remove("active");
+            if (modal) ui.closeModalElement(modal);
         }
 
         const detailsBtn = e.target.closest ? e.target.closest("#btn-open-traffic-details, .open-traffic-details-btn") : null;
@@ -97,19 +96,14 @@ function setupAuthorizedEventListeners() {
         }
     });
 
-    setupSslListeners();
-    setupSettingsListeners();
-    checkPanelUpdates();
-    checkCoreUpdates();
-    setupInboundListeners(loadInbounds);
-    setupClientListeners(loadInbounds);
-    setupHysteriaListeners();
-    setupRoutingListeners();
-    
-    // Bind split xray sub-listeners
-    setupXrayCoreListeners();
-    setupXrayConfigListeners();
-    setupGeoListeners();
-    setupSingboxCoreListeners();
+    // Check panel & core update badges lazily after dashboard interactive boot completes
+    setTimeout(() => {
+        import("./modules/settings/update.js")
+            .then(({ checkPanelUpdates, checkCoreUpdates }) => {
+                checkPanelUpdates();
+                checkCoreUpdates();
+            })
+            .catch(() => {});
+    }, 1500);
 }
 

@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Request, HTTPException
 
 from backend.database import db_session
+from backend.infra.i18n import t, get_lang
 from backend.models import Node, NodeJoinCode
 
 router = APIRouter()
@@ -55,7 +56,7 @@ async def generate_join_code(request: Request):
         return JoinCodeResponse(code=code, expires_at=expires_at, master_url=master_url)
     except Exception as e:
         logging.error(f"[Nodes API] Failed to generate join code: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail=t("internal_server_error", lang=get_lang(request), category="backend"))
 
 @router.get("/api/nodes", response_model=List[NodeOut])
 async def list_nodes(request: Request):
@@ -77,7 +78,7 @@ async def list_nodes(request: Request):
             ]
     except Exception as e:
         logging.error(f"[Nodes API] Failed to list nodes: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail=t("internal_server_error", lang=get_lang(request), category="backend"))
 
 @router.delete("/api/nodes/{node_id}")
 async def revoke_node(request: Request, node_id: str):
@@ -85,15 +86,16 @@ async def revoke_node(request: Request, node_id: str):
     if not nodes_facade.check_auth(request):
         return nodes_facade.decoy_response()
         
+    lang = get_lang(request)
     try:
         with db_session() as session:
             node = session.query(Node).filter_by(id=node_id).first()
             if not node:
-                raise HTTPException(status_code=404, detail="Node not found")
+                raise HTTPException(status_code=404, detail=t("node_not_found", lang=lang, category="backend"))
             session.delete(node)
-        return {"status": "success", "message": f"Node {node_id} successfully revoked."}
+        return {"status": "success", "message": t("node_revoked_success", lang=lang, category="backend", node_id=node_id)}
     except HTTPException:
         raise
     except Exception as e:
         logging.error(f"[Nodes API] Failed to revoke node: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail=t("internal_server_error", lang=lang, category="backend"))

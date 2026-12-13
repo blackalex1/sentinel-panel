@@ -1,6 +1,7 @@
 import { apiFetch } from "../../api.js";
 import { showToast, showConfirmDialog } from "../../ui.js";
-import { t } from "../../i18n.js";
+import { t, tHtml } from "../../i18n.js";
+import { ui } from "../../../facade/index.js";
 
 let latestUpdateData = null;
 let latestCoreData = null;
@@ -10,7 +11,7 @@ let coreProgressPollInterval = null;
 function formatVersionDisplay(ver) {
     if (!ver) return "";
     const trimmed = String(ver).trim();
-    const isTextOnly = /^(не|not|установлен)/i.test(trimmed);
+    const isTextOnly = /^(не|not|установлен|installed)/i.test(trimmed);
     if (isTextOnly || trimmed.startsWith("v") || trimmed.includes("dev")) {
         return trimmed;
     }
@@ -34,36 +35,22 @@ function applyChannelUI(channel) {
     const norm = String(channel || "").trim().toLowerCase() === "beta" ? "beta" : "stable";
     currentUpdateChannel = norm;
 
-    const radioStable = document.getElementById("update-channel-stable");
-    const radioBeta = document.getElementById("update-channel-beta");
-    const cardStable = document.getElementById("channel-card-stable");
-    const cardBeta = document.getElementById("channel-card-beta");
-    const badge = document.getElementById("update-channel-badge");
+    const radioStable = ui.el("settings.update.channelStableRadio");
+    const radioBeta = ui.el("settings.update.channelBetaRadio");
+    const cardStable = ui.el("settings.update.channelStableCard");
+    const cardBeta = ui.el("settings.update.channelBetaCard");
+    const badge = ui.el("settings.update.channelBadge");
 
     if (radioStable) radioStable.checked = norm === "stable";
     if (radioBeta) radioBeta.checked = norm === "beta";
 
-    if (cardStable) {
-        cardStable.style.background = norm === "stable" ? "rgba(34, 197, 94, 0.08)" : "rgba(255, 255, 255, 0.03)";
-        cardStable.style.border = norm === "stable" ? "1px solid rgba(34, 197, 94, 0.45)" : "1px solid rgba(255, 255, 255, 0.1)";
-    }
-    if (cardBeta) {
-        cardBeta.style.background = norm === "beta" ? "rgba(245, 158, 11, 0.09)" : "rgba(255, 255, 255, 0.03)";
-        cardBeta.style.border = norm === "beta" ? "1px solid rgba(245, 158, 11, 0.45)" : "1px solid rgba(255, 255, 255, 0.1)";
-    }
-    if (badge) {
-        if (norm === "beta") {
-            badge.innerText = "Stable + Beta (Pre-release)";
-            badge.style.background = "rgba(245, 158, 11, 0.15)";
-            badge.style.color = "#fbbf24";
-            badge.style.border = "1px solid rgba(245, 158, 11, 0.35)";
-        } else {
-            badge.innerText = "Только стабильные (Stable)";
-            badge.style.background = "rgba(34, 197, 94, 0.15)";
-            badge.style.color = "#4ade80";
-            badge.style.border = "1px solid rgba(34, 197, 94, 0.3)";
-        }
-    }
+    ui.setState("settings.update.channelStableCard", norm === "stable" ? "active" : "inactive");
+    ui.setState("settings.update.channelBetaCard", norm === "beta" ? "active" : "inactive");
+    ui.setState(
+        "settings.update.channelBadge",
+        norm === "beta" ? "prerelease" : "stable",
+        { text: norm === "beta" ? t("update_channel_badge_beta") : t("update_channel_badge_stable") }
+    );
 }
 
 export async function loadUpdateChannel() {
@@ -82,12 +69,12 @@ export async function loadUpdateChannel() {
 function renderCoreProgress(prog) {
     if (!prog) return;
 
-    const fillEl = document.getElementById("core-progress-bar-fill");
-    const pctEl = document.getElementById("core-progress-pct");
-    const stageEl = document.getElementById("core-progress-stage-text");
-    const bytesEl = document.getElementById("core-progress-bytes-val");
-    const speedEl = document.getElementById("core-progress-speed-val");
-    const etaEl = document.getElementById("core-progress-eta-val");
+    const fillEl = ui.el("settings.update.coreProgressBarFill");
+    const pctEl = ui.el("settings.update.coreProgressPct");
+    const stageEl = ui.el("settings.update.coreProgressStageText");
+    const bytesEl = ui.el("settings.update.coreProgressBytesVal");
+    const speedEl = ui.el("settings.update.coreProgressSpeedVal");
+    const etaEl = ui.el("settings.update.coreProgressEtaVal");
 
     const pct = Math.max(0, Math.min(100, Math.round(prog.percent || 0)));
     if (fillEl) fillEl.style.width = `${pct}%`;
@@ -134,11 +121,11 @@ async function checkActiveCoreProgress() {
     try {
         const prog = await apiFetch("/api/system/settings/update/core/progress");
         if (prog && prog.active) {
-            const feedbackEl = document.getElementById("core-install-feedback");
-            const alertEl = document.getElementById("core-install-alert");
-            const progressBox = document.getElementById("core-install-progress-container");
-            const btnApply = document.getElementById("btn-apply-core-update");
-            const btnReinstall = document.getElementById("btn-reinstall-core");
+            const feedbackEl = ui.el("settings.update.coreInstallFeedback");
+            const alertEl = ui.el("settings.update.coreInstallAlert");
+            const progressBox = ui.el("settings.update.coreInstallProgressContainer");
+            const btnApply = ui.el("settings.update.applyCoreUpdateBtn");
+            const btnReinstall = ui.el("settings.update.reinstallCoreBtn");
 
             if (btnApply) btnApply.disabled = true;
             if (btnReinstall) btnReinstall.disabled = true;
@@ -154,18 +141,15 @@ async function checkActiveCoreProgress() {
 }
 
 function updateUnifiedBadges() {
-    const sidebarBadge = document.getElementById("sidebar-settings-update-badge");
-    const navBadge = document.getElementById("settings-nav-update-badge");
     const hasAnyUpdate = Boolean(
         latestUpdateData?.has_update || latestCoreData?.has_update || latestCoreData?.restart_required
     );
+    const badgeState = hasAnyUpdate ? "available" : "hidden";
 
-    if (sidebarBadge) {
-        sidebarBadge.style.display = hasAnyUpdate ? "inline-flex" : "none";
-    }
-    if (navBadge) {
-        navBadge.style.display = hasAnyUpdate ? "inline-flex" : "none";
-    }
+    ui.setState("nav.settingsUpdateBadge", badgeState);
+    ui.setVisible("nav.settingsUpdateBadge", hasAnyUpdate, { display: "inline-flex" });
+    ui.setState("settings.navUpdateBadge", badgeState);
+    ui.setVisible("settings.navUpdateBadge", hasAnyUpdate, { display: "inline-flex" });
 }
 
 // ============================================================================
@@ -174,7 +158,7 @@ function updateUnifiedBadges() {
 
 export async function checkPanelUpdates(force = false) {
     try {
-        const icon = document.getElementById("icon-check-update");
+        const icon = ui.el("settings.update.checkPanelUpdateIcon");
         if (icon) icon.classList.add("fa-spin");
 
         const res = await apiFetch(`/api/system/settings/update/check?force=${force}`);
@@ -197,17 +181,17 @@ function renderUpdateUI(data) {
         applyChannelUI(data.channel);
     }
 
-    const statusBadge = document.getElementById("panel-update-status-badge");
-    const currentVerEl = document.getElementById("panel-current-version-display");
-    const latestVerEl = document.getElementById("panel-latest-version-display");
-    const alertBox = document.getElementById("panel-update-alert-box");
-    const alertTitle = document.getElementById("panel-update-alert-title");
-    const alertDesc = document.getElementById("panel-update-alert-desc");
-    const releaseNotesBox = document.getElementById("panel-release-notes-container");
-    const releaseNotesContent = document.getElementById("panel-release-notes-content");
-    const btnApply = document.getElementById("btn-apply-panel-update");
-    const btnApplyText = document.getElementById("btn-apply-update-text");
-    const githubLink = document.getElementById("btn-open-github-release");
+    const statusBadge = ui.el("settings.update.panelStatusBadge");
+    const currentVerEl = ui.el("settings.update.panelCurrentVersion");
+    const latestVerEl = ui.el("settings.update.panelLatestVersion");
+    const alertBox = ui.el("settings.update.panelAlertBox");
+    const alertTitle = ui.el("settings.update.panelAlertTitle");
+    const alertDesc = ui.el("settings.update.panelAlertDesc");
+    const releaseNotesBox = ui.el("settings.update.panelReleaseNotesContainer");
+    const releaseNotesContent = ui.el("settings.update.panelReleaseNotesContent");
+    const btnApply = ui.el("settings.update.applyPanelUpdateBtn");
+    const btnApplyText = ui.el("settings.update.applyPanelUpdateText");
+    const githubLink = ui.el("settings.update.openGithubReleaseBtn");
 
     if (currentVerEl && data.current_version) {
         currentVerEl.innerText = formatVersionDisplay(data.current_version);
@@ -222,54 +206,48 @@ function renderUpdateUI(data) {
 
     if (data.has_update) {
         const isPre = Boolean(data.is_prerelease);
-        if (statusBadge) {
-            statusBadge.innerText = isPre
-                ? `Доступна Beta v${data.latest_version}`
-                : `Доступно обновление v${data.latest_version}`;
-            statusBadge.style.background = isPre ? "rgba(245, 158, 11, 0.15)" : "rgba(239, 68, 68, 0.15)";
-            statusBadge.style.color = isPre ? "#fbbf24" : "#f87171";
-            statusBadge.style.border = isPre ? "1px solid rgba(245, 158, 11, 0.35)" : "1px solid rgba(239, 68, 68, 0.35)";
-        }
+        ui.setState(
+            "settings.update.panelStatusBadge",
+            isPre ? "update_beta" : "update_available",
+            {
+                text: isPre
+                    ? t("update_panel_badge_beta", { ver: data.latest_version })
+                    : t("update_panel_badge_avail", { ver: data.latest_version }),
+            }
+        );
 
-        if (alertBox) {
-            alertBox.style.display = "block";
-            alertBox.style.background = isPre ? "rgba(245, 158, 11, 0.12)" : "rgba(239, 68, 68, 0.12)";
-            alertBox.style.border = isPre ? "1px solid rgba(245, 158, 11, 0.35)" : "1px solid rgba(239, 68, 68, 0.35)";
-        }
-        if (alertTitle) {
-            alertTitle.style.color = isPre ? "#fbbf24" : "#f87171";
-            alertTitle.innerText = isPre
-                ? `Доступна бета-версия панели (Pre-release): v${data.latest_version}`
-                : `Доступна новая версия панели: v${data.latest_version}!`;
-        }
+        ui.setState("settings.update.panelAlertBox", isPre ? "beta" : "danger");
+        ui.show("settings.update.panelAlertBox", { display: "block" });
+        ui.setState("settings.update.panelAlertTitle", isPre ? "beta" : "danger", {
+            text: isPre
+                ? t("update_panel_alert_beta", { ver: data.latest_version })
+                : t("update_panel_alert_avail", { ver: data.latest_version }),
+        });
         if (alertDesc) {
             alertDesc.innerText = isPre
-                ? "Тестовая сборка может работать с ограничениями. Вы видите её, так как включён бета-канал обновлений."
-                : "Рекомендуется обновить панель до актуальной версии для применения новых возможностей и обновлений безопасности.";
+                ? t("update_panel_desc_beta")
+                : t("update_panel_desc_avail");
         }
 
         if (data.release_notes && releaseNotesBox && releaseNotesContent) {
             releaseNotesContent.innerText = data.release_notes;
-            releaseNotesBox.style.display = "block";
+            ui.show("settings.update.panelReleaseNotesContainer", { display: "block" });
         } else if (releaseNotesBox) {
-            releaseNotesBox.style.display = "none";
+            ui.hide("settings.update.panelReleaseNotesContainer");
         }
 
         if (btnApply) {
-            btnApply.style.display = "inline-flex";
-            if (btnApplyText) btnApplyText.innerText = `Обновить до v${data.latest_version}`;
+            ui.show("settings.update.applyPanelUpdateBtn", { display: "inline-flex" });
+            if (btnApplyText) btnApplyText.innerText = t("update_panel_btn_apply", { ver: data.latest_version });
         }
     } else {
-        if (statusBadge) {
-            statusBadge.innerText = "Установлена актуальная версия";
-            statusBadge.style.background = "rgba(34, 197, 94, 0.15)";
-            statusBadge.style.color = "#4ade80";
-            statusBadge.style.border = "1px solid rgba(34, 197, 94, 0.3)";
-        }
+        ui.setState("settings.update.panelStatusBadge", "up_to_date", {
+            text: t("update_panel_badge_uptodate"),
+        });
 
-        if (alertBox) alertBox.style.display = "none";
-        if (releaseNotesBox) releaseNotesBox.style.display = "none";
-        if (btnApply) btnApply.style.display = "none";
+        ui.hide("settings.update.panelAlertBox");
+        ui.hide("settings.update.panelReleaseNotesContainer");
+        ui.hide("settings.update.applyPanelUpdateBtn");
     }
 }
 
@@ -279,7 +257,7 @@ function renderUpdateUI(data) {
 
 export async function checkCoreUpdates(force = false) {
     try {
-        const icon = document.getElementById("icon-check-core-update");
+        const icon = ui.el("settings.update.checkCoreUpdateIcon");
         if (icon) icon.classList.add("fa-spin");
 
         const res = await apiFetch(`/api/system/settings/update/core/check?force=${force}`);
@@ -303,34 +281,37 @@ function renderCoreUI(data) {
         applyChannelUI(data.channel);
     }
 
-    const statusBadge = document.getElementById("core-update-status-badge");
-    const currentVerEl = document.getElementById("core-current-version-display");
-    const loadedNoteEl = document.getElementById("core-loaded-version-note");
-    const restartBox = document.getElementById("core-restart-required-box");
-    const restartDesc = document.getElementById("core-restart-required-desc");
-    const latestVerEl = document.getElementById("core-latest-version-display");
-    const alertBox = document.getElementById("core-update-alert-box");
-    const alertTitle = document.getElementById("core-update-alert-title");
-    const alertDesc = document.getElementById("core-update-alert-desc");
-    const selectEl = document.getElementById("sentinel-core-version-select");
-    const btnApply = document.getElementById("btn-apply-core-update");
-    const btnApplyText = document.getElementById("btn-apply-core-text");
-    const githubLink = document.getElementById("btn-open-core-github");
+    const statusBadge = ui.el("settings.update.coreStatusBadge");
+    const currentVerEl = ui.el("settings.update.coreCurrentVersion");
+    const loadedNoteEl = ui.el("settings.update.coreLoadedVersionNote");
+    const restartBox = ui.el("settings.update.coreRestartRequiredBox");
+    const restartDesc = ui.el("settings.update.coreRestartRequiredDesc");
+    const latestVerEl = ui.el("settings.update.coreLatestVersion");
+    const alertBox = ui.el("settings.update.coreAlertBox");
+    const alertTitle = ui.el("settings.update.coreAlertTitle");
+    const alertDesc = ui.el("settings.update.coreAlertDesc");
+    // Targets "sentinel-core-version-select" via the unified facade descriptor
+    const selectEl = ui.el("settings.update.coreVersionSelect");
+    const btnApply = ui.el("settings.update.applyCoreUpdateBtn");
+    const btnApplyText = ui.el("settings.update.applyCoreUpdateText");
+    const githubLink = ui.el("settings.update.openCoreGithubBtn");
 
     if (currentVerEl && data.current_version) {
         currentVerEl.innerText = formatVersionDisplay(data.current_version);
     }
     if (loadedNoteEl) {
         if (data.loaded_version) {
-            loadedNoteEl.style.display = "block";
-            loadedNoteEl.style.color = data.restart_required ? "#fbbf24" : "#94a3b8";
-            loadedNoteEl.innerText = `В памяти (RAM): ${formatVersionDisplay(data.loaded_version)}`;
+            ui.setState("settings.update.coreLoadedVersionNote", data.restart_required ? "warning" : "muted", {
+                text: t("update_core_ram_loaded", { ver: formatVersionDisplay(data.loaded_version) }),
+            });
+            ui.show("settings.update.coreLoadedVersionNote", { display: "block" });
         } else if (data.is_installed) {
-            loadedNoteEl.style.display = "block";
-            loadedNoteEl.style.color = "#94a3b8";
-            loadedNoteEl.innerText = "В памяти (RAM): не загружена (загрузится при старте движка)";
+            ui.setState("settings.update.coreLoadedVersionNote", "muted", {
+                text: t("update_core_ram_unloaded"),
+            });
+            ui.show("settings.update.coreLoadedVersionNote", { display: "block" });
         } else {
-            loadedNoteEl.style.display = "none";
+            ui.hide("settings.update.coreLoadedVersionNote");
         }
     }
 
@@ -338,10 +319,10 @@ function renderCoreUI(data) {
         if (data.restart_required) {
             restartBox.style.display = "block";
             if (restartDesc) {
-                restartDesc.innerText =
-                    `На диске установлена ${formatVersionDisplay(data.current_version)}, ` +
-                    `но в памяти процесса всё ещё загружена ${formatVersionDisplay(data.loaded_version || "предыдущая версия")}. ` +
-                    `Перезапустите панель для применения новой библиотеки C-FFI.`;
+                restartDesc.innerText = t("update_core_restart_desc", {
+                    diskVer: formatVersionDisplay(data.current_version),
+                    ramVer: formatVersionDisplay(data.loaded_version || t("update_core_prev_version")),
+                });
             }
         } else {
             restartBox.style.display = "none";
@@ -366,9 +347,9 @@ function renderCoreUI(data) {
             const optDefault = document.createElement("option");
             optDefault.value = "";
             if (data.channel === "beta" && data.latest_is_prerelease) {
-                optDefault.text = `Последняя доступная (Beta: ${data.latest_version})`;
+                optDefault.text = t("update_core_select_latest_beta", { ver: data.latest_version });
             } else {
-                optDefault.text = `Последняя стабильная (${data.stable_version || data.latest_version})`;
+                optDefault.text = t("update_core_select_latest_stable", { ver: data.stable_version || data.latest_version });
             }
             selectEl.appendChild(optDefault);
 
@@ -386,64 +367,55 @@ function renderCoreUI(data) {
             const optEmpty = document.createElement("option");
             optEmpty.value = "";
             optEmpty.text = data.channel === "beta"
-                ? "Релизы ядра не найдены"
-                : "Нет доступных стабильных релизов";
+                ? t("update_core_releases_not_found")
+                : t("update_core_no_stable_releases");
             selectEl.appendChild(optEmpty);
         }
     }
 
     if (data.has_update) {
         const isPre = Boolean(data.latest_is_prerelease);
-        if (statusBadge) {
-            statusBadge.innerText = isPre
-                ? `Доступна Beta ${data.latest_version}`
-                : `Доступно ядро ${data.latest_version}`;
-            statusBadge.style.background = isPre ? "rgba(245, 158, 11, 0.15)" : "rgba(239, 68, 68, 0.15)";
-            statusBadge.style.color = isPre ? "#fbbf24" : "#f87171";
-            statusBadge.style.border = isPre ? "1px solid rgba(245, 158, 11, 0.35)" : "1px solid rgba(239, 68, 68, 0.35)";
-        }
+        ui.setState(
+            "settings.update.coreStatusBadge",
+            isPre ? "update_beta" : "update_available",
+            {
+                text: isPre
+                    ? t("update_core_badge_beta", { ver: data.latest_version })
+                    : t("update_core_badge_avail", { ver: data.latest_version }),
+            }
+        );
 
-        if (alertBox) {
-            alertBox.style.display = "block";
-            alertBox.style.background = isPre ? "rgba(245, 158, 11, 0.12)" : "rgba(239, 68, 68, 0.12)";
-            alertBox.style.border = isPre ? "1px solid rgba(245, 158, 11, 0.35)" : "1px solid rgba(239, 68, 68, 0.35)";
-        }
-        if (alertTitle) {
-            alertTitle.style.color = isPre ? "#fbbf24" : "#f87171";
-            alertTitle.innerText = isPre
-                ? `Доступна бета-версия Sentinel-Core (Pre-release): ${data.latest_version}`
-                : `Доступно обновление Sentinel-Core: ${data.latest_version}!`;
-        }
+        ui.setState("settings.update.coreAlertBox", isPre ? "beta" : "danger");
+        ui.show("settings.update.coreAlertBox", { display: "block" });
+        ui.setState("settings.update.coreAlertTitle", isPre ? "beta" : "danger", {
+            text: isPre
+                ? t("update_core_alert_beta", { ver: data.latest_version })
+                : t("update_core_alert_avail", { ver: data.latest_version }),
+        });
         if (alertDesc) {
             alertDesc.innerText = isPre
-                ? "Тестовая сборка ядра отображается, так как включён бета-канал. После установки панель автоматически перезапустится."
-                : "Обновите ядро для получения улучшенных алгоритмов маршрутизации и оптимизаций производительности. После установки панель перезапустится.";
+                ? t("update_core_desc_beta")
+                : t("update_core_desc_avail");
         }
 
         if (btnApply) {
-            btnApply.style.display = "inline-flex";
-            if (btnApplyText) btnApplyText.innerText = `Обновить ядро до ${data.latest_version}`;
+            ui.show("settings.update.applyCoreUpdateBtn", { display: "inline-flex" });
+            if (btnApplyText) btnApplyText.innerText = t("update_core_btn_apply", { ver: data.latest_version });
         }
     } else {
-        if (statusBadge) {
-            statusBadge.innerText = "Ядро актуально";
-            statusBadge.style.background = "rgba(34, 197, 94, 0.15)";
-            statusBadge.style.color = "#4ade80";
-            statusBadge.style.border = "1px solid rgba(34, 197, 94, 0.3)";
-        }
-
-        if (alertBox) alertBox.style.display = "none";
-        if (btnApply) btnApply.style.display = "none";
+        ui.setState("settings.update.coreStatusBadge", "up_to_date", { text: t("update_core_badge_uptodate") });
+        ui.hide("settings.update.coreAlertBox");
+        ui.hide("settings.update.applyCoreUpdateBtn");
     }
 
     updateSelectedReleaseNotes();
 }
 
 function updateSelectedReleaseNotes() {
-    const selectEl = document.getElementById("sentinel-core-version-select");
-    const notesBox = document.getElementById("core-release-notes-container");
-    const notesContent = document.getElementById("core-release-notes-content");
-    const tagInfo = document.getElementById("core-selected-tag-info");
+    const selectEl = ui.el("settings.update.coreVersionSelect");
+    const notesBox = ui.el("settings.update.coreReleaseNotesContainer");
+    const notesContent = ui.el("settings.update.coreReleaseNotesContent");
+    const tagInfo = ui.el("settings.update.coreSelectedTagInfo");
 
     if (!selectEl || !notesBox || !notesContent || !latestCoreData) return;
 
@@ -459,33 +431,31 @@ function updateSelectedReleaseNotes() {
     }
 
     if (tagInfo) {
-        tagInfo.innerText = release ? `Опубликован: ${new Date(release.published_at).toLocaleDateString()}` : "";
+        tagInfo.innerText = release ? t("update_core_published_at", { date: new Date(release.published_at).toLocaleDateString() }) : "";
     }
 }
 
 async function waitForPanelRestartAndReloadCore() {
-    const feedbackEl = document.getElementById("core-install-feedback");
-    const alertEl = document.getElementById("core-install-alert");
-    const progressBox = document.getElementById("core-install-progress-container");
-    const btnRestart = document.getElementById("btn-restart-panel-after-core");
-    const btnApply = document.getElementById("btn-apply-core-update");
-    const btnReinstall = document.getElementById("btn-reinstall-core");
+    const feedbackEl = ui.el("settings.update.coreInstallFeedback");
+    const alertEl = ui.el("settings.update.coreInstallAlert");
+    const progressBox = ui.el("settings.update.coreInstallProgressContainer");
+    const btnRestart = ui.el("settings.update.restartPanelAfterCoreBtn");
+    const btnApply = ui.el("settings.update.applyCoreUpdateBtn");
+    const btnReinstall = ui.el("settings.update.reinstallCoreBtn");
 
     if (btnRestart) btnRestart.disabled = true;
     if (btnApply) btnApply.disabled = true;
     if (btnReinstall) btnReinstall.disabled = true;
 
-    if (feedbackEl) feedbackEl.style.display = "block";
-    if (progressBox) progressBox.style.display = "none";
+    if (feedbackEl) ui.show("settings.update.coreInstallFeedback", { display: "block" });
+    if (progressBox) ui.hide("settings.update.coreInstallProgressContainer");
     if (alertEl) {
-        alertEl.style.display = "flex";
-        alertEl.style.background = "rgba(56, 189, 248, 0.12)";
-        alertEl.style.border = "1px solid rgba(56, 189, 248, 0.35)";
-        alertEl.style.color = "#38bdf8";
+        ui.setState("settings.update.coreInstallAlert", "info");
+        ui.show("settings.update.coreInstallAlert", { display: "flex" });
         setAlertBannerContent(
             alertEl,
             "fa-solid fa-spinner fa-spin",
-            "Панель перезапускается для загрузки новой библиотеки C-FFI в память..."
+            t("update_panel_restarting_ram")
         );
     }
 
@@ -509,24 +479,20 @@ async function waitForPanelRestartAndReloadCore() {
                     const loadedTxt = checkData.loaded_version || checkData.current_version || "";
                     if (alertEl) {
                         if (checkData.restart_required) {
-                            alertEl.style.background = "rgba(245, 158, 11, 0.12)";
-                            alertEl.style.border = "1px solid rgba(245, 158, 11, 0.35)";
-                            alertEl.style.color = "#fbbf24";
+                            ui.setState("settings.update.coreInstallAlert", "warning");
                             setAlertBannerContent(
                                 alertEl,
                                 "fa-solid fa-triangle-exclamation",
-                                "Панель ответила, но в памяти всё ещё загружена предыдущая версия ядра. Попробуйте перезапустить ещё раз."
+                                t("update_panel_restarted_old_ram")
                             );
                         } else {
-                            alertEl.style.background = "rgba(34, 197, 94, 0.12)";
-                            alertEl.style.border = "1px solid rgba(34, 197, 94, 0.35)";
-                            alertEl.style.color = "#4ade80";
+                            ui.setState("settings.update.coreInstallAlert", "success");
                             setAlertBannerContent(
                                 alertEl,
                                 "fa-solid fa-circle-check",
-                                `Панель успешно перезапущена! Активная версия ядра: ${loadedTxt}.`
+                                t("update_panel_restarted_new_ram", { ver: loadedTxt })
                             );
-                            showToast(`Ядро Sentinel-Core (${loadedTxt}) активно!`, "success");
+                            showToast(t("update_core_active_toast", { ver: loadedTxt }), "success");
                         }
                     }
                     await checkPanelUpdates(true);
@@ -541,13 +507,11 @@ async function waitForPanelRestartAndReloadCore() {
 
     if (!recovered) {
         if (alertEl) {
-            alertEl.style.background = "rgba(245, 158, 11, 0.12)";
-            alertEl.style.border = "1px solid rgba(245, 158, 11, 0.35)";
-            alertEl.style.color = "#fbbf24";
+            ui.setState("settings.update.coreInstallAlert", "warning");
             setAlertBannerContent(
                 alertEl,
                 "fa-solid fa-rotate",
-                "Перезапуск занимает больше времени, чем ожидалось. Обновляем страницу..."
+                t("update_restart_taking_longer")
             );
         }
         setTimeout(() => window.location.reload(), 1500);
@@ -559,12 +523,12 @@ async function waitForPanelRestartAndReloadCore() {
 }
 
 async function executeCoreInstallation(targetVersion, force = false) {
-    const feedbackEl = document.getElementById("core-install-feedback");
-    const alertEl = document.getElementById("core-install-alert");
-    const progressBox = document.getElementById("core-install-progress-container");
-    const titleEl = document.getElementById("core-progress-title");
-    const btnApply = document.getElementById("btn-apply-core-update");
-    const btnReinstall = document.getElementById("btn-reinstall-core");
+    const feedbackEl = ui.el("settings.update.coreInstallFeedback");
+    const alertEl = ui.el("settings.update.coreInstallAlert");
+    const progressBox = ui.el("settings.update.coreInstallProgressContainer");
+    const titleEl = ui.el("settings.update.coreProgressTitle");
+    const btnApply = ui.el("settings.update.applyCoreUpdateBtn");
+    const btnReinstall = ui.el("settings.update.reinstallCoreBtn");
 
     if (btnApply) btnApply.disabled = true;
     if (btnReinstall) btnReinstall.disabled = true;
@@ -575,12 +539,12 @@ async function executeCoreInstallation(targetVersion, force = false) {
         progressBox.style.display = "block";
         if (titleEl) {
             titleEl.innerText = force
-                ? "Переустановка Sentinel-Core: загрузка бинарников и библиотеки C-FFI с GitHub..."
-                : "Обновление Sentinel-Core: загрузка и установка...";
+                ? t("update_core_progress_reinstall")
+                : t("update_core_progress_update");
         }
         renderCoreProgress({
             percent: 0,
-            stage: "Подготовка к загрузке...",
+            stage: t("update_stage_preparing"),
             downloaded_bytes: 0,
             total_bytes: 0,
             speed: "0.0 KB/s",
@@ -606,58 +570,52 @@ async function executeCoreInstallation(targetVersion, force = false) {
         if (res && res.success) {
             renderCoreProgress({
                 percent: 100,
-                stage: "Установка успешно завершена!",
+                stage: t("update_stage_finished"),
             });
             await new Promise(r => setTimeout(r, 600));
 
-            showToast(res.msg || `Sentinel-Core успешно ${force ? "переустановлен" : "обновлен"}!`, "success");
+            showToast(res.msg || t(force ? "update_core_reinstalled_toast" : "update_core_updated_toast"), "success");
             if (res.restarting) {
                 waitForRestart = true;
                 await waitForPanelRestartAndReloadCore();
             } else {
-                if (progressBox) progressBox.style.display = "none";
+                if (progressBox) ui.hide("settings.update.coreInstallProgressContainer");
                 if (alertEl) {
-                    alertEl.style.display = "flex";
-                    alertEl.style.background = "rgba(34, 197, 94, 0.12)";
-                    alertEl.style.border = "1px solid rgba(34, 197, 94, 0.35)";
-                    alertEl.style.color = "#4ade80";
+                    ui.setState("settings.update.coreInstallAlert", "success");
+                    ui.show("settings.update.coreInstallAlert", { display: "flex" });
                     setAlertBannerContent(
                         alertEl,
                         "fa-solid fa-circle-check",
-                        res.msg || "Ядро успешно установлено!"
+                        res.msg || t("update_core_installed_fallback")
                     );
                 }
                 await checkCoreUpdates(true);
             }
         } else {
-            showToast(res?.msg || "Ошибка установки Sentinel-Core.", "error");
-            if (progressBox) progressBox.style.display = "none";
+            showToast(res?.msg || t("update_core_install_fail_toast"), "error");
+            if (progressBox) ui.hide("settings.update.coreInstallProgressContainer");
             if (alertEl) {
-                alertEl.style.display = "flex";
-                alertEl.style.background = "rgba(239, 68, 68, 0.12)";
-                alertEl.style.border = "1px solid rgba(239, 68, 68, 0.35)";
-                alertEl.style.color = "#f87171";
+                ui.setState("settings.update.coreInstallAlert", "error");
+                ui.show("settings.update.coreInstallAlert", { display: "flex" });
                 setAlertBannerContent(
                     alertEl,
                     "fa-solid fa-triangle-exclamation",
-                    res?.msg || "Не удалось установить ядро."
+                    res?.msg || t("update_core_install_fail_banner")
                 );
             }
         }
     } catch (err) {
         stopCoreProgressPolling();
         console.error("Execute core installation error:", err);
-        showToast("Ошибка сети при установке Sentinel-Core.", "error");
-        if (progressBox) progressBox.style.display = "none";
+        showToast(t("update_core_net_error_toast"), "error");
+        if (progressBox) ui.hide("settings.update.coreInstallProgressContainer");
         if (alertEl) {
-            alertEl.style.display = "flex";
-            alertEl.style.background = "rgba(239, 68, 68, 0.12)";
-            alertEl.style.border = "1px solid rgba(239, 68, 68, 0.35)";
-            alertEl.style.color = "#f87171";
+            ui.setState("settings.update.coreInstallAlert", "error");
+            ui.show("settings.update.coreInstallAlert", { display: "flex" });
             setAlertBannerContent(
                 alertEl,
                 "fa-solid fa-triangle-exclamation",
-                `Ошибка: ${err.message || err}`
+                t("update_error_prefix", { error: err.message || err })
             );
         }
     } finally {
@@ -675,44 +633,41 @@ async function executeCoreInstallation(targetVersion, force = false) {
 export function setupUpdateListeners() {
     // 0. Update Channel Switcher
     loadUpdateChannel();
-    document.querySelectorAll('input[name="update-channel"]').forEach(radio => {
-        radio.addEventListener("change", async (ev) => {
-            const newChannel = ev.target.value === "beta" ? "beta" : "stable";
-            const prevChannel = currentUpdateChannel;
-            applyChannelUI(newChannel);
+    ui.on("settings.update.channelRadios", "change", async (ev) => {
+        const newChannel = ev.target.value === "beta" ? "beta" : "stable";
+        const prevChannel = currentUpdateChannel;
+        applyChannelUI(newChannel);
 
-            try {
-                const res = await apiFetch("/api/system/settings/update/channel", {
-                    method: "POST",
-                    body: JSON.stringify({ channel: newChannel })
-                });
-                if (res && res.success) {
-                    const selectEl = document.getElementById("sentinel-core-version-select");
-                    if (selectEl) selectEl.value = "";
-                    showToast(res.msg || "Канал обновлений обновлён.", "success");
-                    await Promise.all([checkPanelUpdates(true), checkCoreUpdates(true)]);
-                } else {
-                    applyChannelUI(prevChannel);
-                    showToast(res?.msg || "Не удалось изменить канал обновлений.", "error");
-                }
-            } catch (e) {
+        try {
+            const res = await apiFetch("/api/system/settings/update/channel", {
+                method: "POST",
+                body: JSON.stringify({ channel: newChannel })
+            });
+            if (res && res.success) {
+                ui.setValue("settings.update.coreVersionSelect", "");
+                showToast(res.msg || t("update_channel_updated_toast"), "success");
+                await Promise.all([checkPanelUpdates(true), checkCoreUpdates(true)]);
+            } else {
                 applyChannelUI(prevChannel);
-                showToast("Ошибка сохранения канала обновлений.", "error");
+                showToast(res?.msg || t("update_channel_change_fail_toast"), "error");
             }
-        });
+        } catch (e) {
+            applyChannelUI(prevChannel);
+            showToast(t("update_channel_save_error_toast"), "error");
+        }
     });
 
     // Manual Panel Restart button when new core sits on disk
-    const btnRestartAfterCore = document.getElementById("btn-restart-panel-after-core");
+    const btnRestartAfterCore = ui.el("settings.update.restartPanelAfterCoreBtn");
     if (btnRestartAfterCore) {
         btnRestartAfterCore.addEventListener("click", async () => {
             const confirmed = await showConfirmDialog({
-                title: "Перезапуск панели управления",
-                message: "Панель будет перезапущена для загрузки новой версии библиотеки Sentinel-Core (C-FFI) из файла на диске.\n\nЭто займёт несколько секунд.",
+                title: t("update_restart_modal_title"),
+                message: t("update_restart_modal_msg"),
                 type: "warning",
                 icon: "fa-solid fa-power-off",
-                okText: "Перезапустить панель",
-                cancelText: "Отмена"
+                okText: t("update_restart_modal_ok"),
+                cancelText: t("btn_cancel")
             });
             if (!confirmed) return;
 
@@ -720,17 +675,17 @@ export function setupUpdateListeners() {
             try {
                 const res = await apiFetch("/api/system/settings/panel/restart", { method: "POST" });
                 if (res && res.success) {
-                    showToast(res.msg || "Перезапуск панели...", "info");
+                    showToast(res.msg || t("update_restarting_toast"), "info");
                     if (res.restarting) {
                         await waitForPanelRestartAndReloadCore();
                     } else {
                         await checkCoreUpdates(true);
                     }
                 } else {
-                    showToast(res?.msg || "Не удалось инициировать перезапуск.", "error");
+                    showToast(res?.msg || t("update_restart_init_fail"), "error");
                 }
             } catch (e) {
-                showToast("Ошибка отправки команды перезапуска.", "error");
+                showToast(t("update_restart_send_fail"), "error");
             } finally {
                 btnRestartAfterCore.disabled = false;
             }
@@ -738,40 +693,37 @@ export function setupUpdateListeners() {
     }
 
     // 1. Panel Check
-    const btnCheck = document.getElementById("btn-check-panel-update");
-    if (btnCheck) {
-        btnCheck.addEventListener("click", async () => {
-            showToast("Проверка обновлений панели на GitHub...", "info");
-            const res = await checkPanelUpdates(true);
-            if (res && res.has_update) {
-                showToast(`Доступна новая версия панели v${res.latest_version}!`, "success");
-            } else if (res && res.success) {
-                showToast("У вас установлена актуальная версия панели.", "success");
-            } else {
-                showToast("Не удалось получить информацию с GitHub.", "error");
-            }
-        });
-    }
+    ui.on("settings.update.checkPanelUpdateBtn", "click", async () => {
+        showToast(t("update_panel_checking_toast"), "info");
+        const res = await checkPanelUpdates(true);
+        if (res && res.has_update) {
+            showToast(t("update_panel_new_ver_toast", { ver: res.latest_version }), "success");
+        } else if (res && res.success) {
+            showToast(t("update_panel_latest_toast"), "success");
+        } else {
+            showToast(t("update_github_info_fail"), "error");
+        }
+    });
 
     // 2. Panel Apply
-    const btnApply = document.getElementById("btn-apply-panel-update");
+    const btnApply = ui.el("settings.update.applyPanelUpdateBtn");
     if (btnApply) {
         btnApply.addEventListener("click", async () => {
             const targetVer = latestUpdateData?.latest_version || "N";
             const confirmed = await showConfirmDialog({
-                title: "Обновление Sentinel Control Panel",
-                message: `Вы действительно хотите обновить панель до версии v${targetVer}?\n\nВ процессе обновления будут загружены новые файлы и панель автоматически перезапустится в течение нескольких секунд.`,
+                title: t("update_panel_modal_title"),
+                message: t("update_panel_modal_msg", { ver: targetVer }),
                 type: "warning",
                 icon: "fa-solid fa-cloud-arrow-down",
-                okText: `Обновить до v${targetVer}`,
-                cancelText: "Отмена"
+                okText: t("update_panel_btn_apply", { ver: targetVer }),
+                cancelText: t("btn_cancel")
             });
 
             if (!confirmed) return;
 
             btnApply.disabled = true;
-            btnApply.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Обновление...</span>';
-            showToast("Запущено обновление панели. Ожидайте перезагрузки...", "info");
+            btnApply.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>${tHtml("update_panel_in_progress")}</span>`;
+            showToast(t("update_panel_started_toast"), "info");
 
             try {
                 const res = await apiFetch("/api/system/settings/update/apply", {
@@ -779,7 +731,7 @@ export function setupUpdateListeners() {
                 });
 
                 if (res && res.success) {
-                    showToast(res.msg || "Обновление успешно инициировано!", "success");
+                    showToast(res.msg || t("update_initiated_toast"), "success");
                     setTimeout(() => {
                         let attempts = 0;
                         const pollInterval = setInterval(async () => {
@@ -790,7 +742,7 @@ export function setupUpdateListeners() {
                                     const checkData = await check.json();
                                     if (checkData && (checkData.current_version === targetVer || !checkData.has_update)) {
                                         clearInterval(pollInterval);
-                                        showToast(`Панель успешно обновлена до v${checkData.current_version}! Перезагрузка страницы...`, "success");
+                                        showToast(t("update_panel_done_reload", { ver: checkData.current_version }), "success");
                                         setTimeout(() => window.location.reload(), 1500);
                                         return;
                                     }
@@ -800,93 +752,79 @@ export function setupUpdateListeners() {
                             }
                             if (attempts > 30) {
                                 clearInterval(pollInterval);
-                                showToast("Ожидание завершения обновления. Перезагрузка страницы...", "info");
+                                showToast(t("update_wait_reload"), "info");
                                 setTimeout(() => window.location.reload(), 1500);
                             }
                         }, 2500);
                     }, 4000);
                 } else {
-                    showToast(res?.msg || "Не удалось запустить обновление.", "error");
+                    showToast(res?.msg || t("update_start_fail"), "error");
                     btnApply.disabled = false;
-                    btnApply.innerHTML = `<i class="fa-solid fa-bolt"></i> <span>Обновить до v${targetVer}</span>`;
+                    btnApply.innerHTML = `<i class="fa-solid fa-bolt"></i> <span>${tHtml("update_panel_btn_apply", { ver: targetVer })}</span>`;
                 }
             } catch (err) {
                 console.error("Apply update error:", err);
-                showToast("Ошибка при отправке команды обновления.", "error");
+                showToast(t("update_send_cmd_error"), "error");
                 btnApply.disabled = false;
-                btnApply.innerHTML = `<i class="fa-solid fa-bolt"></i> <span>Обновить до v${targetVer}</span>`;
+                btnApply.innerHTML = `<i class="fa-solid fa-bolt"></i> <span>${escapeHtml(t("update_panel_btn_apply", { ver: targetVer }))}</span>`;
             }
         });
     }
 
     // 3. Core Check
-    const btnCheckCore = document.getElementById("btn-check-core-update");
-    if (btnCheckCore) {
-        btnCheckCore.addEventListener("click", async () => {
-            showToast("Проверка релизов Sentinel-Core на GitHub...", "info");
-            const res = await checkCoreUpdates(true);
-            if (res && res.has_update) {
-                showToast(`Доступна новая версия ядра ${res.latest_version}!`, "success");
-            } else if (res && res.success) {
-                showToast("У вас установлено актуальное ядро Sentinel-Core.", "success");
-            } else {
-                showToast("Не удалось проверить ядро на GitHub.", "error");
-            }
-        });
-    }
+    ui.on("settings.update.checkCoreUpdateBtn", "click", async () => {
+        showToast(t("update_core_checking_toast"), "info");
+        const res = await checkCoreUpdates(true);
+        if (res && res.has_update) {
+            showToast(t("update_core_new_ver_toast", { ver: res.latest_version }), "success");
+        } else if (res && res.success) {
+            showToast(t("update_core_latest_toast"), "success");
+        } else {
+            showToast(t("update_core_check_fail"), "error");
+        }
+    });
 
     // 4. Core Version Selector
-    const selectCoreVer = document.getElementById("sentinel-core-version-select");
-    if (selectCoreVer) {
-        selectCoreVer.addEventListener("change", () => {
-            updateSelectedReleaseNotes();
-        });
-    }
+    ui.on("settings.update.coreVersionSelect", "change", () => {
+        updateSelectedReleaseNotes();
+    });
 
     // 5. Core Apply (Update)
-    const btnApplyCore = document.getElementById("btn-apply-core-update");
-    if (btnApplyCore) {
-        btnApplyCore.addEventListener("click", async () => {
-            const selectEl = document.getElementById("sentinel-core-version-select");
-            const selectedVer = selectEl?.value || latestCoreData?.latest_version || "";
-            const displayVer = selectedVer || latestCoreData?.latest_version || "latest";
+    ui.on("settings.update.applyCoreUpdateBtn", "click", async () => {
+        const selectedVer = ui.getValue("settings.update.coreVersionSelect") || latestCoreData?.latest_version || "";
+        const displayVer = selectedVer || latestCoreData?.latest_version || "latest";
 
-            const confirmed = await showConfirmDialog({
-                title: "Обновление Sentinel-Core",
-                message: `Вы действительно хотите обновить ядро Sentinel до версии ${displayVer}?\n\nБудут загружены и установлены динамическая библиотека C-FFI и бинарный файл ядра.`,
-                type: "info",
-                icon: "fa-solid fa-microchip",
-                okText: `Обновить ядро до ${displayVer}`,
-                cancelText: "Отмена"
-            });
-
-            if (!confirmed) return;
-            await executeCoreInstallation(selectedVer, false);
+        const confirmed = await showConfirmDialog({
+            title: t("update_core_modal_title"),
+            message: t("update_core_modal_msg", { ver: displayVer }),
+            type: "info",
+            icon: "fa-solid fa-microchip",
+            okText: t("update_core_btn_apply", { ver: displayVer }),
+            cancelText: t("btn_cancel")
         });
-    }
+
+        if (!confirmed) return;
+        await executeCoreInstallation(selectedVer, false);
+    });
 
     // 6. Core Reinstall
-    const btnReinstallCore = document.getElementById("btn-reinstall-core");
-    if (btnReinstallCore) {
-        btnReinstallCore.addEventListener("click", async () => {
-            const selectEl = document.getElementById("sentinel-core-version-select");
-            const currVer = latestCoreData?.current_version || "";
-            const isValidCurrSemver = /^v?\d+\.\d+/.test(currVer.trim());
-            const selectedVer = selectEl?.value || (isValidCurrSemver ? currVer : "") || latestCoreData?.latest_version || "";
-            const cleanTarget = /^v?\d+\.\d+/.test(selectedVer.trim()) ? selectedVer.trim() : "";
-            const displayVer = cleanTarget || "актуальной версии";
+    ui.on("settings.update.reinstallCoreBtn", "click", async () => {
+        const currVer = latestCoreData?.current_version || "";
+        const isValidCurrSemver = /^v?\d+\.\d+/.test(currVer.trim());
+        const selectedVer = ui.getValue("settings.update.coreVersionSelect") || (isValidCurrSemver ? currVer : "") || latestCoreData?.latest_version || "";
+        const cleanTarget = /^v?\d+\.\d+/.test(selectedVer.trim()) ? selectedVer.trim() : "";
+        const displayVer = cleanTarget || t("update_core_latest_genitive");
 
-            const confirmed = await showConfirmDialog({
-                title: "Переустановка Sentinel-Core",
-                message: `Вы действительно хотите ПЕРЕУСТАНОВИТЬ Sentinel-Core (${displayVer})?\n\nТекущие бинарные файлы и библиотеки C-FFI будут принудительно перезагружены с GitHub и перезаписаны, после чего панель перезапустится.`,
-                type: "warning",
-                icon: "fa-solid fa-rotate-right",
-                okText: `Переустановить ${displayVer}`,
-                cancelText: "Отмена"
-            });
-
-            if (!confirmed) return;
-            await executeCoreInstallation(cleanTarget, true);
+        const confirmed = await showConfirmDialog({
+            title: t("update_core_reinstall_modal_title"),
+            message: t("update_core_reinstall_modal_msg", { ver: displayVer }),
+            type: "warning",
+            icon: "fa-solid fa-rotate-right",
+            okText: t("update_core_reinstall_ok", { ver: displayVer }),
+            cancelText: t("btn_cancel")
         });
-    }
+
+        if (!confirmed) return;
+        await executeCoreInstallation(cleanTarget, true);
+    });
 }

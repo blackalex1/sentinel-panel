@@ -1,0 +1,20 @@
+{% extends "_error_layout.html" %}
+{% block page_title %}404 Not Found{% endblock %}
+{% block accent_theme %}cyan{% endblock %}
+{% block badge_label %}HTTP 404 &bull; ROUTE NOT FOUND{% endblock %}
+{% block status_tag %}EDGE ROUTING // 404{% endblock %}
+{% block headline %}Resource Not Found{% endblock %}
+{% block lead %}The requested path does not match an active route or published asset on this edge gateway.{% endblock %}
+{% block illustration %}
+<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="11" cy="11" r="8"/>
+    <path d="m21 21-4.3-4.3"/>
+    <path d="M8.5 8.5 13.5 13.5"/>
+    <path d="M13.5 8.5 8.5 13.5"/>
+</svg>
+{% endblock %}
+{% block guidance_items %}
+<li>Double-check the URL spelling and ensure no trailing characters or outdated bookmarks were used.</li>
+<li>Return to the Boreal Edge Systems homepage to browse Platform, Network, or Plans.</li>
+<li>If a previously published endpoint moved, request updated routing details from our team.</li>
+{% endblock %}

@@ -133,3 +133,41 @@ def schedule_panel_restart(delay_seconds: float = 1.2, reason: str = "core updat
     )
     t.start()
     return True
+
+
+def _is_trusted_proxy_ip(client_host: str) -> bool:
+    """Checks whether a client host is loopback or a local RFC1918/ULA reverse-proxy bridge."""
+    if not client_host:
+        return False
+    if client_host in ("127.0.0.1", "::1", "localhost"):
+        return True
+    try:
+        import ipaddress
+        ip_obj = ipaddress.ip_address(client_host)
+        if ip_obj.is_loopback:
+            return True
+        trusted_nets = (
+            ipaddress.ip_network("10.0.0.0/8"),
+            ipaddress.ip_network("172.16.0.0/12"),
+            ipaddress.ip_network("192.168.0.0/16"),
+            ipaddress.ip_network("fc00::/7"),
+        )
+        return any(ip_obj in net for net in trusted_nets)
+    except ValueError:
+        return False
+
+
+def is_https_request(request) -> bool:
+    """Determines whether a request arrived via HTTPS, trusting X-Forwarded-Proto only from local/private proxies."""
+    url = getattr(request, "url", None)
+    if url is not None and getattr(url, "scheme", "") == "https":
+        return True
+    headers = getattr(request, "headers", None)
+    if not headers:
+        return False
+    xfp = str(headers.get("x-forwarded-proto", "")).split(",", 1)[0].strip().lower()
+    if xfp != "https":
+        return False
+    client = getattr(request, "client", None)
+    client_host = getattr(client, "host", None) if client else None
+    return _is_trusted_proxy_ip(client_host)

@@ -85,7 +85,6 @@ COPY VERSION* /app/
 RUN if [ -n "$PANEL_VERSION" ]; then printf '%s\n' "${PANEL_VERSION#v}" > /app/VERSION; fi
 COPY backend/ /app/backend/
 COPY frontend/ /app/frontend/
-COPY dist-react/ /app/dist-react/
 COPY bot/ /app/bot/
 COPY locales/ /app/locales/
 COPY updater/ /app/updater/

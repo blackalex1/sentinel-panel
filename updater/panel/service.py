@@ -18,6 +18,7 @@ from ..ui import (
     log_success,
     log_warn,
     run_command,
+    ut,
 )
 
 
@@ -45,7 +46,7 @@ class ServiceManager:
         # 1. Always update & restart Sentinel Agent on the host (creates /var/run/sentinel/agent.sock)
         host_agent_py = os.path.join(self.project_dir, "host", "host_agent.py")
         if os.path.isfile(self.agent_src) or os.path.isfile(host_agent_py):
-            log_info(f"Обновление службы хост-агента ({BOLD}{self.AGENT_SERVICE_NAME}.service{RESET})...")
+            log_info(f"{ut('svc_agent_updating')} ({BOLD}{self.AGENT_SERVICE_NAME}.service{RESET})...")
             try:
                 if os.path.isfile(self.agent_src):
                     with open(self.agent_src, "r", encoding="utf-8") as f:
@@ -71,44 +72,44 @@ class ServiceManager:
                 with open(self.agent_target, "w", encoding="utf-8") as f:
                     f.write(content)
                 os.chmod(self.agent_target, 0o644)
-                log_success(f"Unit-файл {BOLD}{self.AGENT_SERVICE_NAME}.service{RESET} обновлен (путь: {self.project_dir})")
+                log_success(ut("svc_unit_updated", unit=f"{BOLD}{self.AGENT_SERVICE_NAME}.service{RESET}", path=self.project_dir))
             except Exception as e:
-                log_warn(f"Не удалось обновить unit-файл {self.AGENT_SERVICE_NAME}: {e}")
+                log_warn(ut("svc_unit_warn", target=self.AGENT_SERVICE_NAME, error=e))
 
             try:
                 run_command(["systemctl", "daemon-reload"], check=False, timeout=10.0)
                 run_command(["systemctl", "enable", self.AGENT_SERVICE_NAME], check=False, timeout=10.0)
                 res = run_command(["systemctl", "restart", self.AGENT_SERVICE_NAME], check=False, timeout=25.0)
                 if res.returncode == 0:
-                    log_success(f"Служба {BOLD}{self.AGENT_SERVICE_NAME}.service{RESET} успешно перезапущена!")
+                    log_success(f"{ut('svc_service_word')} {BOLD}{self.AGENT_SERVICE_NAME}.service{RESET} {ut('svc_restarted')}")
                 else:
-                    log_warn(f"Не удалось перезапустить {self.AGENT_SERVICE_NAME}.service (код {res.returncode})")
+                    log_warn(ut("svc_agent_restart_fail", name=self.AGENT_SERVICE_NAME, code=res.returncode))
                     success = False
             except Exception as e:
-                log_warn(f"Ошибка при перезапуске {self.AGENT_SERVICE_NAME}: {e}")
+                log_warn(ut("svc_agent_restart_err", name=self.AGENT_SERVICE_NAME, error=e))
                 success = False
 
         # 2. Update & restart Sentinel Panel if service unit exists
         if os.path.isfile(self.panel_src) or os.path.isfile(self.panel_target):
-            log_info(f"Обновление службы systemd панели ({BOLD}{self.PANEL_SERVICE_NAME}.service{RESET})...")
+            log_info(f"{ut('svc_panel_updating')} ({BOLD}{self.PANEL_SERVICE_NAME}.service{RESET})...")
 
             if os.path.isfile(self.panel_src):
                 try:
                     shutil.copyfile(self.panel_src, self.panel_target)
                     os.chmod(self.panel_target, 0o644)
                 except Exception as e:
-                    log_warn(f"Не удалось скопировать unit-файл панели: {e}")
+                    log_warn(ut("svc_panel_unit_copy_warn", error=e))
 
             try:
                 run_command(["systemctl", "daemon-reload"], check=False, timeout=10.0)
                 run_command(["systemctl", "enable", self.PANEL_SERVICE_NAME], check=False, timeout=10.0)
                 res = run_command(["systemctl", "restart", self.PANEL_SERVICE_NAME], check=False, timeout=25.0)
                 if res.returncode == 0:
-                    log_success(f"Служба {BOLD}{self.PANEL_SERVICE_NAME}.service{RESET} успешно перезапущена!")
+                    log_success(f"{ut('svc_service_word')} {BOLD}{self.PANEL_SERVICE_NAME}.service{RESET} {ut('svc_restarted')}")
                 else:
                     success = False
             except Exception as e:
-                log_warn(f"Предупреждение при перезапуске службы панели: {e}")
+                log_warn(ut("svc_panel_restart_warn", error=e))
                 success = False
 
         return success

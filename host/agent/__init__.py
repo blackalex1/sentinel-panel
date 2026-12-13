@@ -2,8 +2,8 @@
 
 from typing import Any, Callable
 
-from agent.monitor import get_system_stats
-from agent.optimizations import (
+from .monitor import get_system_stats
+from .optimizations import (
     apply_network_optimizations,
     enable_bbr,
     get_bbr_status,
@@ -11,7 +11,7 @@ from agent.optimizations import (
     get_optimization_status,
     set_ipv6_disabled,
 )
-from agent.warp import (
+from .warp import (
     connect_warp,
     disconnect_warp,
     get_warp_status,

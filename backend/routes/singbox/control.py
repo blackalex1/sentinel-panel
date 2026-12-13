@@ -8,6 +8,7 @@ from backend.config import SINGBOX_LOG_PATH
 from backend.cores.singbox import (
     start_singbox, stop_singbox, restart_singbox, get_singbox_logs
 )
+from backend.cores.singbox.service import get_last_singbox_error
 from backend.infra.i18n import t, get_lang
 
 router = APIRouter()
@@ -16,7 +17,8 @@ router = APIRouter()
 async def singbox_status(request: Request):
     if not backend.routes.singbox.check_auth(request):
         return decoy_response()
-    return {"running": backend.routes.singbox.is_singbox_running()}
+    running = backend.routes.singbox.is_singbox_running()
+    return {"running": running, "error": "" if running else (get_last_singbox_error() or "")}
 
 @router.post("/api/singbox/action")
 async def singbox_action(request: Request, payload: dict):
@@ -26,16 +28,21 @@ async def singbox_action(request: Request, payload: dict):
     lang = get_lang(request)
     action = payload.get("action")
     if action == "restart":
-        success = restart_singbox()
+        success = await asyncio.to_thread(restart_singbox)
     elif action == "stop":
-        stop_singbox()
+        await asyncio.to_thread(stop_singbox)
         success = True
     elif action == "start":
-        success = start_singbox()
+        success = await asyncio.to_thread(start_singbox)
     else:
-        return {"success": False, "msg": t("singbox_invalid_action", lang=lang, category="backend")}
+        err = t("singbox_invalid_action", lang=lang, category="backend")
+        return {"success": False, "error": err, "msg": err}
 
-    return {"success": success}
+    if not success:
+        err = get_last_singbox_error() or f"Sing-box {action} failed"
+        return {"success": False, "error": err, "msg": err}
+
+    return {"success": True}
 
 @router.get("/api/singbox/logs")
 async def singbox_logs(request: Request):
@@ -84,21 +91,8 @@ async def singbox_logs_ws(websocket: WebSocket):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    await websocket.accept()
-    from backend.infra.log_streamer import get_history, subscribe, unsubscribe
-    history = get_history("singbox")
-    if history:
-        await websocket.send_json({"event": "history", "data": history})
-
-    q = subscribe("singbox")
-    try:
-        while True:
-            line = await q.get()
-            await websocket.send_json({"event": "line", "data": line})
-    except Exception:
-        pass
-    finally:
-        unsubscribe("singbox", q)
+    from backend.infra.log_streamer import stream_core_logs_ws
+    await stream_core_logs_ws(websocket, "singbox")
 
 @router.post("/api/singbox/logs/clear")
 async def clear_singbox_logs(request: Request):

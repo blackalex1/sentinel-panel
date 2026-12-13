@@ -351,7 +351,13 @@ async def test_real_xray_data_transfer_volume_accounting(tmp_path):
             }
         ],
         "outbounds": [
-            {"protocol": "freedom", "tag": "direct"},
+            {
+                "protocol": "freedom",
+                "tag": "direct",
+                "settings": {
+                    "finalRules": [{"action": "allow", "ip": ["127.0.0.1/32", "::1/128"]}]
+                },
+            },
             {"protocol": "blackhole", "tag": "api"}
         ],
         "routing": {

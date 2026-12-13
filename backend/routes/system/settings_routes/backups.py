@@ -37,7 +37,8 @@ async def upload_backup_api(request: Request):
         content = await file.read()
         dump_str = content.decode("utf-8")
         
-        if dump_str.startswith("enc1:"):
+        from backend.backups import decrypt_data, is_encrypted_backup
+        if is_encrypted_backup(dump_str):
             password = form.get("password")
             if not password:
                 password = get_setting("backup_password", "")
@@ -50,7 +51,6 @@ async def upload_backup_api(request: Request):
                 }
                 
             try:
-                from backend.backups import decrypt_data
                 dump_str = decrypt_data(dump_str, password)
             except Exception as e:
                 logging.error(f"[Backup Upload] Failed to decrypt backup data: {e}")
@@ -66,14 +66,18 @@ async def upload_backup_api(request: Request):
         from backend.cores.hysteria import restart_hysteria
 
         def _apply_restored_configs():
+            from backend.sentinel_core_bridge import plan_panel_reconcile
+            plan = plan_panel_reconcile()
             try:
                 from backend.cores.singbox import write_singbox_config, restart_singbox
                 write_singbox_config(force=True)
-                restart_singbox()
+                restart_singbox(plan=plan)
             except Exception as e_sb:
                 logging.error(f"[Backup Restore] Failed to restart Sing-box: {e_sb}")
             write_xray_config()
-            restart_hysteria()
+            from backend.cores.xray import restart_xray
+            restart_xray(plan=plan)
+            restart_hysteria(plan=plan)
 
         success, msg = restore_backup_dump(
             dump_str,

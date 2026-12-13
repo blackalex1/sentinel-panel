@@ -1,0 +1,18 @@
+{% extends "_error_layout.html" %}
+{% block page_title %}405 Method Not Allowed{% endblock %}
+{% block accent_theme %}indigo{% endblock %}
+{% block badge_label %}HTTP 405 &bull; UNSUPPORTED METHOD{% endblock %}
+{% block status_tag %}GATEWAY POLICY // 405{% endblock %}
+{% block headline %}HTTP Method Not Permitted{% endblock %}
+{% block lead %}The target endpoint exists on the gateway, but the HTTP verb used in your request is not allowed for this route.{% endblock %}
+{% block illustration %}
+<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="10"/>
+    <path d="m4.9 4.9 14.2 14.2"/>
+</svg>
+{% endblock %}
+{% block guidance_items %}
+<li>Verify that your integration uses the documented HTTP method (GET, POST, PUT, or DELETE).</li>
+<li>Navigate directly via standard browser links rather than submitting stale form actions.</li>
+<li>Contact engineering support if your API client requires updated endpoint specifications.</li>
+{% endblock %}

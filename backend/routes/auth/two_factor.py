@@ -5,12 +5,14 @@ import subprocess
 import logging
 import os
 from fastapi import APIRouter, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from backend.config import settings
 from backend.auth import (
     decoy_response, check_auth, ACTIVE_SESSIONS, CSRF_TOKENS
 )
 from backend.infra.i18n import t, get_lang
+from backend.infra.runtime import is_https_request
 
 router = APIRouter()
 
@@ -149,11 +151,16 @@ async def disable_2fa_api(request: Request):
 async def tg_2fa_poll(request: Request, response: Response, token: str):
     """Polls Telegram 2FA status and creates session cookie if approved."""
     from backend.database import db_session, get_setting, add_session_db
+    from backend.database.crud.shared_cache import atomic_increment_shared_cache
     from backend.models import SystemSetting
     import json
     import time
-    
     import re
+
+    client_ip = request.client.host if request.client else "unknown"
+    if atomic_increment_shared_cache(f"tg2fa_poll:{client_ip}", 60) > 60:
+        return JSONResponse(status_code=429, content={"success": False, "status": "rate_limited"})
+
     if not token or len(token) > 64 or not re.match(r"^[a-zA-Z0-9_-]+$", token):
         return {"success": False, "status": "expired"}
 
@@ -186,7 +193,7 @@ async def tg_2fa_poll(request: Request, response: Response, token: str):
             csrf_token = secrets.token_hex(16)
             CSRF_TOKENS[session_id] = csrf_token
             
-            is_secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+            is_secure = is_https_request(request)
             response.set_cookie(
                 key="session_id", 
                 value=session_id, 

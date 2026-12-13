@@ -1,0 +1,86 @@
+<div class="modal" id="client-modal" style="z-index: 1100;" data-ui="clientModal.root" data-ui-kind="modal">
+<div class="glass-card modal-card">
+<div class="modal-header">
+<h2 data-i18n="client_add_title" id="client-modal-title" data-ui="clientModal.title" data-ui-kind="text"></h2>
+<button class="btn close-modal-btn"><i class="fa-solid fa-xmark"></i></button>
+</div>
+<div class="modal-body">
+<form id="client-form" data-ui="clientModal.form" data-ui-kind="form">
+<input id="client-ib-id" type="hidden" data-ui="clientModal.inboundId" data-ui-kind="field" data-ui-control="hidden"/>
+<div class="input-group">
+<label data-i18n="client_email_label" for="c-email"></label>
+<div class="copy-input-group">
+<input data-i18n-placeholder="client_email_placeholder" id="c-email" placeholder="" type="text" data-ui="clientModal.email" data-ui-kind="field" data-ui-control="text"/>
+<button class="btn secondary-btn" data-i18n-title="ib_title_generate" id="c-gen-email-btn" title="" type="button" data-ui="clientModal.genEmailBtn" data-ui-kind="action" data-ui-variant="secondary" data-ui-size="sm"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+</div>
+</div>
+<div class="input-group">
+<label data-i18n="client_uuid_label" for="c-uuid"></label>
+<div class="copy-input-group">
+<input data-i18n-placeholder="client_uuid_placeholder" id="c-uuid" placeholder="" type="text" data-ui="clientModal.uuid" data-ui-kind="field" data-ui-control="text"/>
+<button class="btn secondary-btn" data-i18n-title="ib_title_generate" id="c-gen-uuid-btn" title="" type="button" data-ui="clientModal.genUuidBtn" data-ui-kind="action" data-ui-variant="secondary" data-ui-size="sm"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+</div>
+</div>
+<div class="input-row schema-group-row">
+<div class="input-group">
+<label data-i18n="client_limit_label" for="c-limit-gb"></label>
+<input data-i18n-placeholder="client_placeholder_unlimited" id="c-limit-gb" min="0" placeholder="" type="number" value="0" data-ui="clientModal.limitGb" data-ui-kind="field" data-ui-control="number"/>
+</div>
+<div class="input-group">
+<label data-i18n="client_expiry_label" for="c-expiry-days"></label>
+<input data-i18n-placeholder="client_placeholder_never" id="c-expiry-days" min="0" placeholder="" type="number" value="0" data-ui="clientModal.expiryDays" data-ui-kind="field" data-ui-control="number"/>
+</div>
+</div>
+<div class="input-row schema-group-row">
+<div class="input-group">
+<label data-i18n="client_limit_ip_label" for="c-limit-ip"></label>
+<input data-i18n-placeholder="client_placeholder_unlimited" id="c-limit-ip" min="0" placeholder="" type="number" value="0" data-ui="clientModal.limitIp" data-ui-kind="field" data-ui-control="number"/>
+</div>
+<div class="input-group schema-checkbox-group">
+<span class="schema-label-spacer" aria-hidden="true">&nbsp;</span>
+<label class="schema-switch-card" for="c-enable">
+<span class="schema-switch-text" data-i18n="client_enable_label"></span>
+<span class="switch-toggle">
+<input checked="" id="c-enable" type="checkbox" data-ui="clientModal.enable" data-ui-kind="field" data-ui-control="switch"/>
+<span class="switch-slider"></span>
+</span>
+</label>
+</div>
+</div>
+<div class="input-row schema-group-row">
+<div class="input-group">
+<label data-i18n="client_allowed_ips_label" for="c-allowed-ips"></label>
+<input data-i18n-placeholder="client_allowed_ips_placeholder" id="c-allowed-ips" placeholder="" type="text" data-ui="clientModal.allowedIps" data-ui-kind="field" data-ui-control="text"/>
+</div>
+<div class="input-group" id="client-flow-group" style="display: none;" data-ui="clientModal.flowGroup" data-ui-kind="container">
+<label data-i18n="client_flow_label" for="c-flow"></label>
+<select id="c-flow" data-ui="clientModal.flow" data-ui-kind="field" data-ui-control="select">
+<option selected="" value="xtls-rprx-vision">xtls-rprx-vision</option>
+<option value="xtls-rprx-vision-udp443">xtls-rprx-vision-udp443</option>
+<option data-i18n="client_flow_none" value=""></option>
+</select>
+</div>
+</div>
+<div class="input-group" id="client-vmess-group" style="display: none;" data-ui="clientModal.vmessGroup" data-ui-kind="container">
+<div class="input-row schema-group-row">
+<div class="input-group">
+<label for="c-alter-id">AlterID</label>
+<input id="c-alter-id" min="0" type="number" value="0" data-ui="clientModal.alterId" data-ui-kind="field" data-ui-control="number"/>
+</div>
+<div class="input-group">
+<label data-i18n="client_security_label" for="c-security"></label>
+<select id="c-security" data-ui="clientModal.security" data-ui-kind="field" data-ui-control="select">
+<option value="auto">auto</option>
+<option value="aes-128-gcm">aes-128-gcm</option>
+<option value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</option>
+<option value="zero">zero</option>
+<option value="none">none</option>
+</select>
+</div>
+</div>
+</div>
+<button class="btn primary-btn w-100" style="margin-top: 8px;" type="submit" data-ui="clientModal.submitBtn" data-ui-kind="action" data-ui-variant="primary" data-ui-size="block"><span data-i18n="client_btn_save"></span></button>
+</form>
+</div>
+</div>
+</div>

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 from backend.auth import check_auth, decoy_response
 from backend.database import db_session
+from backend.infra.i18n import t, get_lang
 from backend.models import Inbound, ClientStats
 
 router = APIRouter()
@@ -15,7 +16,7 @@ async def get_backup(request: Request):
         dump_data = create_backup_dump()
         return {"success": True, "dump": dump_data}
     except Exception as e:
-        return {"success": False, "msg": f"Failed to create backup: {e}"}
+        return {"success": False, "msg": t("backup_create_error", lang=get_lang(request), category="backend", error=e)}
 
 @router.get("/api/security/system-status")
 async def system_status(request: Request):

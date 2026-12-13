@@ -1,21 +1,42 @@
 import { loadStats, loadGlobalTrafficChart, loadDashboardClients } from "../dashboard.js";
-import { loadHysteriaCoreInfo, loadHysteriaLogs, loadHysteriaConfig, startHysteriaLogsStream, stopHysteriaLogsStream } from "../hysteria.js";
-import { loadSingboxCoreInfo, loadSingboxLogs, startSingboxLogsStream, stopSingboxLogsStream } from "./singbox/core.js";
-import { loadSingboxConfig } from "./singbox/config.js";
-import { loadXrayConfig } from "./xray/index.js";
-import { loadOutbounds, loadRoutingRules } from "../routing.js";
-import { loadSettings, loadOptimizationStatus, loadIpv6Status } from "./settings/index.js";
-import { loadAuditLogs } from "./settings/audit-logs.js";
-import { loadCoreInfo, loadGeoInfo, startLogsStream, stopLogsStream } from "./xray/index.js";
-import { loadWarpStatus } from "./warp/status.js";
+import {
+    ensureInboundsReady,
+    ensureXrayReady,
+    ensureHysteriaReady,
+    ensureSingboxReady,
+    ensureRoutingReady,
+    ensureSettingsReady,
+    getLoadedTabModule,
+} from "./tab_loaders.js";
 import { t } from "../i18n.js";
+import { ui } from "../../facade/index.js";
 
 export let currentTab = "dashboard";
 let logsInterval = null;
 let statsInterval = null;
 
+const TAB_ROOT_KEYS = {
+    dashboard: "dashboard.root",
+    inbounds: "inbounds.root",
+    xray: "xray.root",
+    hysteria: "hysteria.root",
+    singbox: "singbox.root",
+    routing: "routingTab.root",
+    settings: "settings.root",
+};
+
+const NAV_BTN_KEYS = {
+    dashboard: "nav.dashboardBtn",
+    inbounds: "nav.inboundsBtn",
+    xray: "nav.xrayBtn",
+    hysteria: "nav.hysteriaBtn",
+    singbox: "nav.singboxBtn",
+    routing: "nav.routingBtn",
+    settings: "nav.settingsBtn",
+};
+
 export function updateCurrentTabTitle() {
-    const titleEl = document.getElementById("current-tab-title");
+    const titleEl = ui.el("topbar.tabTitle");
     if (!titleEl) return;
 
     switch (currentTab) {
@@ -57,29 +78,31 @@ export function updateCurrentTabTitle() {
     }
 }
 
-export function switchTab(tabId, loadInbounds, loadCoreInfo, loadLogs) {
+export function switchTab(tabId) {
     currentTab = tabId;
-    
-    document.querySelectorAll(".nav-item").forEach(btn => {
-        if (btn.getAttribute("data-tab") === tabId) {
-            btn.classList.add("active");
-        } else {
-            btn.classList.remove("active");
+
+    const targetNavBtn = NAV_BTN_KEYS[tabId] ? ui.el(NAV_BTN_KEYS[tabId]) : null;
+    ui.all("nav.items").forEach(btn => {
+        const isActive = btn === targetNavBtn || btn.getAttribute("data-tab") === tabId;
+        btn.classList.toggle("active", isActive);
+        if (typeof btn.setAttribute === "function") {
+            btn.setAttribute("data-state", isActive ? "active" : "inactive");
+        }
+    });
+
+    const targetPanel = TAB_ROOT_KEYS[tabId] ? ui.el(TAB_ROOT_KEYS[tabId]) : null;
+    ui.all("nav.tabPanels").forEach(content => {
+        const isActive = content === targetPanel || content.id === `tab-${tabId}`;
+        content.classList.toggle("active", isActive);
+        if (typeof content.setAttribute === "function") {
+            content.setAttribute("data-state", isActive ? "active" : "inactive");
         }
     });
     
-    document.querySelectorAll(".tab-content").forEach(content => {
-        if (content.id === `tab-${tabId}`) {
-            content.classList.add("active");
-        } else {
-            content.classList.remove("active");
-        }
-    });
-    
-    // Stop any active real-time SSE streams when switching tabs
-    stopLogsStream();
-    stopHysteriaLogsStream();
-    stopSingboxLogsStream();
+    // Stop any active real-time log streams only for modules already loaded
+    getLoadedTabModule("xray")?.stopLogsStream();
+    getLoadedTabModule("hysteria")?.stopHysteriaLogsStream();
+    getLoadedTabModule("singbox")?.core?.stopSingboxLogsStream();
 
     if (logsInterval) {
         clearInterval(logsInterval);
@@ -102,28 +125,62 @@ export function switchTab(tabId, loadInbounds, loadCoreInfo, loadLogs) {
         statsInterval = setInterval(loadStats, 5000);
         return p;
     } else if (tabId === "inbounds") {
-        return loadInbounds();
+        return ensureInboundsReady().then(m => {
+            if (currentTab !== tabId) return;
+            return m.loadInbounds();
+        });
     } else if (tabId === "xray") {
-        startLogsStream();
-        return Promise.all([loadCoreInfo(), loadLogs(), loadGeoInfo()]);
+        return ensureXrayReady().then(m => {
+            if (currentTab !== tabId) return;
+            m.startLogsStream();
+            return Promise.all([m.loadCoreInfo(), m.loadGeoInfo()]);
+        });
     } else if (tabId === "xray-config") {
-        return loadXrayConfig();
+        return ensureXrayReady().then(m => {
+            if (currentTab !== tabId) return;
+            return m.loadXrayConfig();
+        });
     } else if (tabId === "hysteria") {
-        startHysteriaLogsStream();
-        return Promise.all([loadHysteriaCoreInfo(), loadHysteriaLogs()]);
+        return ensureHysteriaReady().then(m => {
+            if (currentTab !== tabId) return;
+            m.startHysteriaLogsStream();
+            return m.loadHysteriaCoreInfo();
+        });
     } else if (tabId === "hysteria-config") {
-        return loadHysteriaConfig();
+        return ensureHysteriaReady().then(m => {
+            if (currentTab !== tabId) return;
+            return m.loadHysteriaConfig();
+        });
     } else if (tabId === "singbox") {
-        startSingboxLogsStream();
-        return Promise.all([loadSingboxCoreInfo(), loadSingboxLogs()]);
+        return ensureSingboxReady().then(({ core }) => {
+            if (currentTab !== tabId) return;
+            core.startSingboxLogsStream();
+            return core.loadSingboxCoreInfo();
+        });
     } else if (tabId === "singbox-config") {
-        return loadSingboxConfig();
+        return ensureSingboxReady().then(({ config }) => {
+            if (currentTab !== tabId) return;
+            return config.loadSingboxConfig();
+        });
     } else if (tabId === "routing") {
-        return Promise.all([loadOutbounds(), loadRoutingRules()]);
+        return ensureRoutingReady().then(m => {
+            if (currentTab !== tabId) return;
+            return Promise.all([m.loadOutbounds(), m.loadRoutingRules()]);
+        });
     } else if (tabId === "settings") {
-        return Promise.all([loadSettings(), loadOptimizationStatus(), loadIpv6Status()]);
+        return ensureSettingsReady().then(({ settings }) => {
+            if (currentTab !== tabId) return;
+            return Promise.all([
+                settings.loadSettings(),
+                settings.loadOptimizationStatus(),
+                settings.loadIpv6Status(),
+            ]);
+        });
     } else if (tabId === "audit-logs") {
-        return loadAuditLogs();
+        return ensureSettingsReady().then(({ auditLogs }) => {
+            if (currentTab !== tabId) return;
+            return auditLogs.loadAuditLogs();
+        });
     }
 }
 
@@ -131,14 +188,28 @@ window.addEventListener("page-translated", () => {
     updateCurrentTabTitle();
 });
 
-window.addEventListener("language-changed", () => {
+window.addEventListener("language-changed", async () => {
     try {
-        if (currentTab === "xray") loadCoreInfo();
-        else if (currentTab === "hysteria") loadHysteriaCoreInfo();
-        else if (currentTab === "singbox") loadSingboxCoreInfo();
-        else if (currentTab === "dashboard") loadStats();
-        else if (currentTab === "routing") { loadOutbounds(); loadRoutingRules(); }
-        else if (currentTab === "settings") loadWarpStatus();
+        if (currentTab === "xray") {
+            const m = await ensureXrayReady();
+            m.loadCoreInfo();
+        } else if (currentTab === "hysteria") {
+            const m = await ensureHysteriaReady();
+            m.loadHysteriaCoreInfo();
+        } else if (currentTab === "singbox") {
+            const { core } = await ensureSingboxReady();
+            core.loadSingboxCoreInfo();
+        } else if (currentTab === "dashboard") {
+            loadStats();
+        } else if (currentTab === "routing") {
+            const m = await ensureRoutingReady();
+            m.loadOutbounds();
+            m.loadRoutingRules();
+        } else if (currentTab === "settings") {
+            const { warp, appearance } = await ensureSettingsReady();
+            warp.loadWarpStatus();
+            appearance.loadUiThemes();
+        }
     } catch (e) {
         console.error("[router] Error refreshing current view on language change:", e);
     }

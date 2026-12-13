@@ -79,8 +79,8 @@ def test_advanced_hysteria_configs():
     assert config["masquerade"]["type"] == "string"
     assert config["masquerade"]["string"]["statusCode"] == 403
 
-    # Verify port hopping listen
-    assert config["listen"] == ":30000-40000"
+    # Verify port hopping listen preserves primary port alongside hop range
+    assert config["listen"] == ":60020,30000-40000"
 
 
     # Verify routingViaXray config
@@ -168,13 +168,13 @@ def test_hysteria_config_port_hopping():
     """Test Hysteria 2 configuration listen address generation under various port range scenarios."""
     clients = [{"email": "test@mail.com", "client_uuid_or_pwd": "pass", "enable": True}]
     
-    # Scenario 1: Port hopping range specified
+    # Scenario 1: Port hopping range specified (main port already inside range)
     config1 = generate_hysteria_config(999, 20000, clients, {"hysteria": {"hop": "20000-30000"}})
     assert config1["listen"] == ":20000-30000"
     
-    # Scenario 2: Port hopping range overrides base port
+    # Scenario 2: Port hopping range preserves base port when outside range
     config2 = generate_hysteria_config(999, 8443, clients, {"hysteria": {"hop": "20000-30000"}})
-    assert config2["listen"] == ":20000-30000"
+    assert config2["listen"] == ":8443,20000-30000"
 
     
     # Scenario 3: Invalid range format (no hyphen)
@@ -188,41 +188,29 @@ def test_hysteria_config_port_hopping():
 
 
 def test_hysteria_version_api(client, monkeypatch):
-    """Test Hysteria latest version parsing and API response."""
+    """Test Hysteria latest version parsing and API response via Go bridge."""
     import backend.routes.hysteria
     monkeypatch.setattr(backend.routes.hysteria, "check_auth", lambda r: True)
-    
-    # Clear any previous cached release info
-    from backend.cores.hysteria.core import _HYSTERIA_RELEASES_CACHE
-    _HYSTERIA_RELEASES_CACHE.clear()
 
-    # Mock requests.get for GitHub API
-    class MockResponse:
-        status_code = 200
-        def json(self):
-            return {
-                "tag_name": "app/v2.9.2",
-                "assets": [
-                    {
-                        "name": "hysteria-windows-amd64.exe",
-                        "browser_download_url": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.9.2/hysteria-windows-amd64.exe"
-                    },
-                    {
-                        "name": "hysteria-linux-amd64",
-                        "browser_download_url": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.9.2/hysteria-linux-amd64"
-                    }
-                ]
-            }
-            
-    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: MockResponse())
-    
-    # Verify latest version info parsing
+    monkeypatch.setattr(
+        "backend.sentinel_core_bridge.artifacts.check_release_update",
+        lambda target, **kw: {
+            "success": True,
+            "latest_version": "v2.9.2",
+            "download_url": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.9.2/hysteria-linux-amd64",
+            "is_prerelease": False,
+        },
+    )
+    monkeypatch.setattr(
+        "backend.sentinel_core_bridge.list_releases",
+        lambda target, **kw: [{"tag": "v2.9.2", "download_url": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.9.2/hysteria-linux-amd64", "is_prerelease": False}],
+    )
+
     info = get_latest_hysteria_version_info()
     assert info is not None
     assert info["version"] == "v2.9.2"
     assert "releases/download/app/v2.9.2" in info["download_url"]
-    
-    # Verify API endpoint
+
     response = client.get("/api/hysteria/version")
     assert response.status_code == 200
     res_data = response.json()
@@ -232,57 +220,18 @@ def test_hysteria_version_api(client, monkeypatch):
 
 def test_download_hysteria_core_verification_failure_actual(monkeypatch, tmp_path):
     from backend.cores.hysteria import core as hy_core
-    
-    # Reload to get the real functions
-    importlib.reload(hy_core)
-    
-    # Set paths to temp path
+
     monkeypatch.setattr(hy_core, "BIN_DIR", tmp_path)
     monkeypatch.setattr(hy_core, "HYSTERIA_BIN_PATH", tmp_path / "hysteria")
-    
-    # Mock get_latest_hysteria_version_info
-    monkeypatch.setattr(hy_core, "get_latest_hysteria_version_info", lambda: {
-        "version": "v2.5.0",
-        "download_url": "https://github.com/HyNetworks/hysteria/releases/download/v2.5.0/hysteria"
-    })
-    
-    # Mock requests.get
-    class MockResponse:
-        status_code = 200
-        def iter_content(self, chunk_size):
-            return [b"mock binary content"]
-        def raise_for_status(self):
-            pass
-        def json(self):
-            return [
-                {
-                    "tag_name": "app/v2.5.0",
-                    "assets": [
-                        {"name": "hysteria-windows-amd64.exe", "browser_download_url": "https://github.com/HyNetworks/hysteria/releases/download/v2.5.0/hysteria"},
-                        {"name": "hysteria-linux-amd64", "browser_download_url": "https://github.com/HyNetworks/hysteria/releases/download/v2.5.0/hysteria"}
-                    ]
-                }
-            ]
-            
-    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: MockResponse())
-    
-    # Mock subprocess.run to simulate a failed self-test (returncode = 1)
-    class MockCompletedProcess:
-        returncode = 1
-        stdout = "Execution failed"
-        stderr = "Exec format error"
-        
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: MockCompletedProcess())
-    
-    # Verify download_hysteria_core raises verification failure exception
+    monkeypatch.setattr(
+        "backend.sentinel_core_bridge.download_core_artifact",
+        lambda target, bin_dir, **kw: {"success": False, "error": "downloaded binary failed self-test verification"},
+    )
+
     with pytest.raises(Exception) as excinfo:
         hy_core.download_hysteria_core()
     assert "failed self-test verification" in str(excinfo.value)
-    
-    # Ensure temporary file is cleaned up and the binary doesn't exist
-    assert not (tmp_path / "hysteria.tmp").exists()
     assert not (tmp_path / "hysteria").exists()
-    # monkeypatch automatically restores backend.cores.hysteria after this test
 
 
 def test_update_online_emails_hysteria(monkeypatch):
@@ -342,15 +291,23 @@ def test_update_online_emails_hysteria(monkeypatch):
 
 
 def test_hysteria_auth_endpoint(client, monkeypatch):
-    """Test `/api/hysteria/auth` with token authentication and real-time limit checks."""
+    """Test `/api/hysteria/auth` with internal secret authentication and real-time limit checks."""
     from backend.config import settings
-    
+
+    hy_secret = "test_hysteria_internal_secret_xyz"
+    monkeypatch.setattr(
+        "backend.database.get_setting",
+        lambda key, default=None: hy_secret if key == "hysteria_internal_secret" else default,
+    )
+
     # 1. Access without token -> decoy 404
     response = client.post("/api/hysteria/auth", json={"auth": "test@mail.com:pwd"})
     assert response.status_code == 404
-    
-    # 2. Access with wrong token -> decoy 404
-    response = client.post(f"/api/hysteria/auth?secret=wrong_token", json={"auth": "test@mail.com:pwd"})
+
+    # 2. Access with wrong token or panel API_TOKEN -> decoy 404
+    response = client.post("/api/hysteria/auth?secret=wrong_token", json={"auth": "test@mail.com:pwd"})
+    assert response.status_code == 404
+    response = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={"auth": "test@mail.com:pwd"})
     assert response.status_code == 404
     
     # 3. Access with correct token but client not found -> {"ok": False}
@@ -370,7 +327,7 @@ def test_hysteria_auth_endpoint(client, monkeypatch):
         
     monkeypatch.setattr("backend.database.db_session", mock_db_session_none)
     
-    response = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={"auth": "test@mail.com:pwd"})
+    response = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={"auth": "test@mail.com:pwd"})
     assert response.status_code == 200
     assert response.json() == {"ok": False}
     
@@ -409,7 +366,7 @@ def test_hysteria_auth_endpoint(client, monkeypatch):
         yield MockSessionValid(c_valid)
     monkeypatch.setattr("backend.database.db_session", mock_db_session_valid)
     
-    response = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={"auth": "test@mail.com:pwd"})
+    response = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={"auth": "test@mail.com:pwd"})
     assert response.status_code == 200
     assert response.json() == {"ok": True, "id": "test@mail.com"}
     
@@ -420,7 +377,7 @@ def test_hysteria_auth_endpoint(client, monkeypatch):
         yield MockSessionValid(c_traffic)
     monkeypatch.setattr("backend.database.db_session", mock_db_session_traffic)
     
-    response = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={"auth": "test@mail.com:pwd"})
+    response = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={"auth": "test@mail.com:pwd"})
     assert response.json() == {"ok": False}
     
     # 6. Subscription expired -> {"ok": False}
@@ -431,7 +388,7 @@ def test_hysteria_auth_endpoint(client, monkeypatch):
         yield MockSessionValid(c_expired)
     monkeypatch.setattr("backend.database.db_session", mock_db_session_expired)
     
-    response = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={"auth": "test@mail.com:pwd"})
+    response = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={"auth": "test@mail.com:pwd"})
     assert response.json() == {"ok": False}
 
     # 7. IP limit exceeded -> {"ok": False}
@@ -458,14 +415,14 @@ def test_hysteria_auth_endpoint(client, monkeypatch):
     ACTIVE_IP_CACHE.clear()
 
     # First IP connect -> True
-    response = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={
+    response = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={
         "auth": "test@mail.com:pwd",
         "req": {"ip": "1.1.1.1"}
     })
     assert response.json() == {"ok": True, "id": "test@mail.com"}
     
     # Second IP connect -> False (since limit_ip = 1)
-    response = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={
+    response = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={
         "auth": "test@mail.com:pwd",
         "req": {"ip": "2.2.2.2"}
     })
@@ -479,21 +436,21 @@ def test_hysteria_auth_endpoint(client, monkeypatch):
     monkeypatch.setattr("backend.database.db_session", mock_db_session_allowed)
 
     # Allowed exact IP -> True
-    res_allowed1 = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={
+    res_allowed1 = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={
         "auth": "test@mail.com:pwd",
         "req": {"ip": "198.51.100.1"}
     })
     assert res_allowed1.json() == {"ok": True, "id": "test@mail.com"}
 
     # Allowed CIDR subnet IP -> True
-    res_allowed2 = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={
+    res_allowed2 = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={
         "auth": "test@mail.com:pwd",
         "req": {"ip": "203.0.113.14"}
     })
     assert res_allowed2.json() == {"ok": True, "id": "test@mail.com"}
 
     # Non-allowed IP -> False
-    res_denied = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={
+    res_denied = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={
         "auth": "test@mail.com:pwd",
         "req": {"ip": "99.99.99.99"}
     })
@@ -506,7 +463,7 @@ def test_hysteria_auth_endpoint(client, monkeypatch):
         yield MockSessionValid(c_encoded)
     monkeypatch.setattr("backend.database.db_session", mock_db_session_encoded)
 
-    res_encoded = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={
+    res_encoded = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={
         "auth": "test%40mail.com:pwd",
         "addr": "127.0.0.1:54321"
     })
@@ -520,7 +477,7 @@ def test_hysteria_auth_endpoint(client, monkeypatch):
         yield MockSessionValid(c_custom)
     monkeypatch.setattr("backend.database.db_session", mock_db_session_custom)
 
-    res_custom = client.post(f"/api/hysteria/auth?secret={settings.API_TOKEN}", json={
+    res_custom = client.post(f"/api/hysteria/auth?secret={hy_secret}", json={
         "auth": "mock_user:mock_password",
         "addr": "127.0.0.1:54321"
     })
@@ -550,5 +507,130 @@ def test_hysteria_bridge_methods():
 
     ver = get_core_version("hysteria2", str(HYSTERIA_BIN_PATH))
     assert isinstance(ver, str)
+
+
+def test_hysteria_v214_decoupled_obfs_masq_ech_quic_acl(client, monkeypatch, tmp_path):
+    """Verify decoupled obfs + masquerade, gecko, ECH endpoint, QUIC, ACL, and real hysteria.exe boot."""
+    import json
+    import shutil
+    import subprocess
+    import backend.routes.hysteria
+    from backend.cores.hysteria import generate_hysteria_config, HYSTERIA_BIN_PATH, HYSTERIA_CERT_PATH, HYSTERIA_KEY_PATH, generate_self_signed_cert
+    from backend.routes.inbounds.validation import validate_hysteria_inbound_semantics, validate_xray_outbound_semantics
+    from backend.routes.inbounds.crud import _sanitize_hysteria_payload, InboundCreate
+
+    monkeypatch.setattr(backend.routes.hysteria, "check_auth", lambda r: True)
+
+    # 1. Verify sanitization preserves BOTH obfs and masquerade without mutual exclusion
+    payload = InboundCreate(
+        remark="hy2-combo",
+        port=60051,
+        protocol="hysteria2",
+        streamSettings={
+            "hysteria": {
+                "mode": "obfs",
+                "obfsType": "gecko",
+                "obfsPassword": "gecko-secret-psk",
+                "masqType": "string",
+                "masqValue": "Denied",
+                "masqStatusCode": 418,
+                "ignoreClientBandwidth": True,
+                "upMbps": 150,
+            }
+        },
+    )
+    _sanitize_hysteria_payload(payload)
+    hy_clean = payload.streamSettings["hysteria"]
+    assert "mode" not in hy_clean
+    assert hy_clean["obfsType"] == "gecko"
+    assert hy_clean["obfsPassword"] == "gecko-secret-psk"
+    assert hy_clean["masqType"] == "string"
+    assert hy_clean["masqValue"] == "Denied"
+    assert hy_clean["masqStatusCode"] == 418
+    assert hy_clean["upMbps"] == 150
+
+    # 2. Test real ECH keypair generation API using hysteria.exe v2.14.0
+    if HYSTERIA_BIN_PATH.exists():
+        r_no_pub = client.get("/api/hysteria/ech-keypair")
+        assert r_no_pub.json()["success"] is False
+
+        r_ech = client.get("/api/hysteria/ech-keypair?publicName=ech-test.example.org")
+        ech_data = r_ech.json()
+        assert ech_data["success"] is True, ech_data
+        assert ech_data["echConfigList"]
+        ech_path = ech_data["echKeyPath"]
+    else:
+        ech_path = ""
+
+    # 3. Compile full v2.14 config with decoupled gecko + string masquerade + ECH + QUIC + ACL + Sniff
+    generate_self_signed_cert()
+    clients = [{"email": "v214@test.com", "client_uuid_or_pwd": "pass-v214", "enable": True}]
+    cfg = generate_hysteria_config(15, 60443, clients, {
+        "hysteria": {
+            "obfsType": "gecko",
+            "obfsPassword": "gecko-secret-psk",
+            "masqType": "string",
+            "masqValue": "Custom Body",
+            "masqStatusCode": 418,
+            "masqHeaders": {"X-Custom": "1"},
+            "ignoreClientBandwidth": True,
+            "disableUDP": True,
+            "udpIdleTimeout": "30s",
+            "speedTest": True,
+            "echKeyPath": ech_path,
+            "sniGuard": "strict",
+            "sniffEnable": True,
+            "sniffTimeout": "2s",
+            "sniffRewriteDomain": True,
+            "aclInline": "direct(all)",
+            "trafficStatsSecret": "ts-secret",
+            "quic": {
+                "initStreamReceiveWindow": 4194304,
+                "maxStreamReceiveWindow": 8388608,
+                "maxIdleTimeout": "25s",
+                "maxIncomingStreams": 1024,
+                "disablePathMTUDiscovery": True,
+            },
+        }
+    })
+    assert cfg["ignoreClientBandwidth"] is True
+    assert cfg["obfs"] == {"type": "gecko", "gecko": {"password": "gecko-secret-psk"}}
+    assert cfg["masquerade"] == {"type": "string", "string": {"statusCode": 418, "content": "Custom Body", "headers": {"X-Custom": "1"}}}
+    assert cfg["tls"]["cert"] == str(HYSTERIA_CERT_PATH)
+    assert cfg["tls"]["sniGuard"] == "strict"
+    assert cfg["disableUDP"] is True
+    assert cfg["speedTest"] is True
+    assert cfg["sniff"] == {"enable": True, "timeout": "2s", "rewriteDomain": True}
+    assert cfg["acl"] == {"inline": ["direct(all)"]}
+    assert cfg["trafficStats"]["secret"] == "ts-secret"
+    assert cfg["quic"]["disablePathMTUDiscovery"] is True
+
+    # Real binary load verification (Windows supports listen :0 without port range)
+    if HYSTERIA_BIN_PATH.exists():
+        cfg_file = tmp_path / "hy2_v214_live.json"
+        cfg_test = dict(cfg)
+        cfg_test["listen"] = "127.0.0.1:0"
+        cfg_test["trafficStats"] = {"listen": "127.0.0.1:0", "secret": "ts-secret"}
+        cfg_file.write_text(json.dumps(cfg_test), encoding="utf-8")
+        proc = subprocess.Popen(
+            [str(HYSTERIA_BIN_PATH), "server", "-c", str(cfg_file), "--disable-update-check"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            _, stderr = proc.communicate(timeout=0.7)
+            pytest.fail(f"hysteria.exe failed on v2.14 config: rc={proc.returncode} err={stderr}")
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+
+    # 4. Semantic validation checks (explicit errors, zero silent fallbacks)
+    assert validate_hysteria_inbound_semantics("hysteria2", "hysteria", {}, {"hysteria": {"certMode": "acme"}}) is not None
+    assert validate_hysteria_inbound_semantics("hysteria2", "hysteria", {}, {"hysteria": {"certMode": "custom", "certPath": ""}}) is not None
+    assert validate_hysteria_inbound_semantics("hysteria2", "hysteria", {}, {"hysteria": {"obfsType": "gecko", "obfsPassword": "abc"}}) is not None
+    assert validate_xray_outbound_semantics("hysteria2", {"password": "p"}, {"tlsSettings": {}}) is not None
+    assert validate_xray_outbound_semantics("hysteria2", {"password": "p"}, {"tlsSettings": {"pinnedPeerCertSha256": "deadbeef"}}) is None
+
 
 

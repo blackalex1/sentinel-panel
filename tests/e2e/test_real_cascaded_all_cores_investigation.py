@@ -459,7 +459,13 @@ async def test_real_cascade_vmess_to_trojan_ipv6_investigation(tmp_path, target_
                 "clients": [{"password": "pwd_trojan_s2", "email": s2_tunnel}]
             }
         }],
-        "outbounds": [{"protocol": "freedom", "tag": "direct"}]
+        "outbounds": [{
+            "protocol": "freedom",
+            "tag": "direct",
+            "settings": {
+                "finalRules": [{"action": "allow", "ip": ["127.0.0.1/32", "::1/128"]}]
+            },
+        }]
     }
     s3_file = tmp_path / "s3_trojan.json"
     s3_file.write_text(json.dumps(s3_cfg, indent=2), encoding="utf-8")

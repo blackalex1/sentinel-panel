@@ -16,7 +16,11 @@ from backend.auth.decoy import (
     RawDropResponse,
     decoy_response_html,
     decoy_response,
+    render_decoy_error,
     render_static_decoy,
+    is_valid_decoy_template_name,
+    list_decoy_templates,
+    resolve_static_decoy_template_path,
     proxy_decoy_request,
     handle_decoy_route,
 )
@@ -35,7 +39,11 @@ __all__ = [
     "RawDropResponse",
     "decoy_response_html",
     "decoy_response",
+    "render_decoy_error",
     "render_static_decoy",
+    "is_valid_decoy_template_name",
+    "list_decoy_templates",
+    "resolve_static_decoy_template_path",
     "proxy_decoy_request",
     "handle_decoy_route",
 ]

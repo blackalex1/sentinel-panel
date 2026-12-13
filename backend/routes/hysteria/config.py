@@ -50,6 +50,7 @@ async def hysteria_config(request: Request):
                     ib_id, ib["port"], active_clients, stream_settings
                 )
             
+            from backend.cores.config_summary import summarize_core_config
             use_custom = get_setting(f"use_custom_hysteria_config_{ib_id}") == "true"
             configs_list.append({
                 "inbound_id": ib_id,
@@ -57,7 +58,8 @@ async def hysteria_config(request: Request):
                 "remark": ib["remark"],
                 "config": config_data,
                 "clients": active_clients,
-                "use_custom": use_custom
+                "use_custom": use_custom,
+                "summary": summarize_core_config("hysteria", config_data, clients=active_clients),
             })
             
         return {"success": True, "configs": configs_list}

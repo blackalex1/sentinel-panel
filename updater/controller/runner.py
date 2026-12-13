@@ -26,6 +26,7 @@ from ..ui import (
     log_success,
     log_warn,
     run_command,
+    ut,
 )
 from ..core.git import GitManager
 from ..core.network import NetworkManager
@@ -69,7 +70,7 @@ class ControllerRunner:
         check_root()
         os.chdir(self.project_dir)
 
-        log_banner("🔄 ОБНОВЛЕНИЕ PROXMOX SENTINEL BOT", "Автоматизированный модульный установщик")
+        log_banner(ut("ctrl_banner_title"), ut("runner_banner_sub"))
 
         # Display current git revision info
         try:
@@ -80,14 +81,14 @@ class ControllerRunner:
                 text=True,
             )
             if head_proc.returncode == 0 and head_proc.stdout.strip():
-                print(f"  📌 Текущая ревизия бота: {BOLD}{head_proc.stdout.strip()}{RESET}\n")
+                print(f"  📌 {ut('ctrl_rev_label')} {BOLD}{head_proc.stdout.strip()}{RESET}\n")
         except Exception:
             pass
 
         total_steps = 6
 
         # Step 1: Git Codebase Sync
-        log_step(1, total_steps, "Синхронизация кодовой базы Git")
+        log_step(1, total_steps, ut("step_git_sync"))
         git_mgr = GitManager(
             project_dir=self.project_dir,
             repo_url="https://github.com/blackalex1/proxmox_Sentinel.git",
@@ -98,7 +99,7 @@ class ControllerRunner:
         new_head_env = os.getenv("SENTINEL_NEW_HEAD")
 
         if old_head_env and new_head_env and old_head_env != new_head_env:
-            log_success(f"Кодовая база обновлена: {BOLD}{old_head_env[:7]} → {new_head_env[:7]}{RESET}")
+            log_success(f"{ut('git_updated_range')} {BOLD}{old_head_env[:7]} → {new_head_env[:7]}{RESET}")
             git_mgr.display_changelog(from_commit=old_head_env, to_commit=new_head_env)
         elif not self.skip_git and not self.bootstrapped:
             updated = git_mgr.update_codebase(silent_if_uptodate=False)
@@ -121,7 +122,7 @@ class ControllerRunner:
                     ).stdout.strip()
 
                 if updater_diff:
-                    log_info("Обнаружены изменения в самом скрипте обновления. Перезапуск...")
+                    log_info(ut("runner_self_updated"))
                     os.environ["BOOTSTRAPPED"] = "1"
                     pass_args = [a for a in sys.argv[1:] if a not in ("--bootstrapped", "")]
                     update_sh = os.path.join(self.project_dir, "update.sh")
@@ -133,13 +134,13 @@ class ControllerRunner:
                         new_argv = [sys.executable, "-m", "updater.main", "--bootstrapped"] + pass_args
                         os.execv(sys.executable, new_argv)
                 else:
-                    log_success("Кодовая база приложения обновлена. Продолжение процесса...")
+                    log_success(ut("runner_code_updated"))
         else:
-            log_success("Кодовая база актуальна (Up to date).")
+            log_success(ut("runner_code_uptodate"))
             git_mgr.display_changelog(max_commits=3)
 
         # Step 2: Network & Proxy Setup
-        log_step(2, total_steps, "Настройка сетевого подключения и прокси")
+        log_step(2, total_steps, ut("step_network"))
         network_mgr = NetworkManager(
             project_dir=self.project_dir,
             proxy_arg=self.proxy_arg,
@@ -150,7 +151,7 @@ class ControllerRunner:
         )
 
         def _cleanup_signal(signum, frame):
-            print(f"\n  {YELLOW}Прерывание процесса. Очистка ресурсов...{RESET}")
+            print(f"\n  {YELLOW}{ut('runner_interrupt')}{RESET}")
             network_mgr.cleanup()
             sys.exit(130)
 
@@ -162,7 +163,7 @@ class ControllerRunner:
             active_proxy = network_mgr.setup_network()
 
             # Step 3: Sentinel-Core Binaries & Libraries
-            log_step(3, total_steps, "Компоненты ядра Sentinel-Core")
+            log_step(3, total_steps, ut("step_core"))
             bin_dir = os.path.join(self.project_dir, "bot", "bin")
             core_mgr = SentinelCoreManager(
                 bin_dir=bin_dir,
@@ -176,7 +177,7 @@ class ControllerRunner:
 
             # Step 4: Sing-box & Xray-core Proxy Engines
             if not self.skip_engines:
-                log_step(4, total_steps, "Прокси-движки Sing-box и Xray-core")
+                log_step(4, total_steps, ut("step_engines"))
                 engine_mgr = ProxyEngineManager(
                     bin_dir=bin_dir,
                     proxy_url=active_proxy,
@@ -184,44 +185,44 @@ class ControllerRunner:
                 )
                 engine_mgr.manage_engines()
             else:
-                log_step(4, total_steps, "Прокси-движки (пропущено)")
+                log_step(4, total_steps, ut("step_engines_skipped"))
 
             # Step 5: Python Dependencies
             if not self.skip_deps:
-                log_step(5, total_steps, "Зависимости Python (bot/requirements.txt)")
+                log_step(5, total_steps, ut("step_deps"))
                 dep_mgr = DependencyManager(project_dir=self.project_dir, proxy_url=active_proxy)
                 dep_mgr.update_dependencies()
             else:
-                log_step(5, total_steps, "Зависимости Python (пропущено)")
+                log_step(5, total_steps, ut("step_deps_skipped"))
 
             # Step 6: Systemd Service Registration & Restart
             if not self.skip_service:
-                log_step(6, total_steps, "Служба systemd (proxmox-lxc-bot.service)")
+                log_step(6, total_steps, ut("step_service_ctrl"))
                 service_mgr = ServiceManager(project_dir=self.project_dir)
                 service_mgr.register_and_restart_service()
             else:
-                log_step(6, total_steps, "Служба systemd (пропущено)")
+                log_step(6, total_steps, ut("step_service_skipped"))
 
             # Success Banner
             log_banner(
-                "✅ ОБНОВЛЕНИЕ PROXMOX SENTINEL BOT УСПЕШНО ЗАВЕРШЕНО!",
-                "Все компоненты, ядро и служба бота обновлены",
+                ut("ctrl_done_title"),
+                ut("ctrl_done_sub"),
             )
 
             # Explicitly shut down VPN/Sing-box rotator tunnel and free ports before long-running log stream
             network_mgr.cleanup()
 
             if sys.stdin.isatty() and not self.auto_mode and not self.skip_service:
-                print(f"  {CYAN}📡 Подключение к живому потоку логов ({BOLD}journalctl -u proxmox-lxc-bot -f -n 25{RESET}{CYAN})...{RESET}")
-                print(f"  {YELLOW}(Нажмите Ctrl+C для выхода из режима логов){RESET}\n")
+                print(f"  {CYAN}📡 {ut('logs_connecting')} ({BOLD}journalctl -u proxmox-lxc-bot -f -n 25{RESET}{CYAN})...{RESET}")
+                print(f"  {YELLOW}{ut('logs_ctrlc_hint')}{RESET}\n")
                 service_mgr = ServiceManager(project_dir=self.project_dir)
                 service_mgr.stream_live_logs()
-                print(f"\n  {GREEN}✔{RESET} Просмотр логов завершен. Служба контроллера работает в фоне.\n")
+                print(f"\n  {GREEN}✔{RESET} {ut('ctrl_logs_done')}\n")
 
             return 0
 
         except Exception as e:
-            log_error(f"Критическая ошибка при обновлении контроллера: {e}")
+            log_error(ut("ctrl_crit_err", error=e))
             return 1
         finally:
             network_mgr.cleanup()

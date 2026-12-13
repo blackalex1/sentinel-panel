@@ -120,15 +120,20 @@ def test_outbound_new_features(client, monkeypatch):
     assert ob["up"] == 1000
     assert ob["down"] == 2000
     
-    # 2. Test integration with process_stats_deltas
-    from backend.cores.xray.service import process_stats_deltas, _last_session_stats
-    _last_session_stats.clear() # clear mock session stats
-    
-    stats_list = [
-        {"name": "outbound>>>traffic-socks>>>traffic>>>uplink", "value": "1500"},
-        {"name": "outbound>>>traffic-socks>>>traffic>>>downlink", "value": "3500"}
-    ]
-    process_stats_deltas(stats_list)
+    # 2. Test integration with sentinel-core unified outbound traffic
+    from backend.sentinel_core_bridge.traffic_sessions import query_all_cores_traffic, reset_unified_traffic_stats
+    from unittest.mock import patch
+    reset_unified_traffic_stats()
+
+    with patch(
+        "backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas",
+        return_value={
+            "success": True,
+            "sessionIps": {},
+            "deltas": [{"key": "outbound:traffic-socks", "kind": "outbound", "outboundTag": "traffic-socks", "upDelta": 1500, "downDelta": 3500}],
+        },
+    ):
+        query_all_cores_traffic()
     
     ob = get_outbound_by_id(ob_id)
     # 1000 + 1500 = 2500, 2000 + 3500 = 5500

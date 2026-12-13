@@ -7,13 +7,13 @@ pytestmark = pytest.mark.xdist_group("core_ops")
 from unittest.mock import patch, MagicMock
 from backend.database import db_session, Inbound, ClientStats
 from backend.models import ClientTrafficDaily
-from backend.cores.xray.service import query_traffic_stats, process_stats_deltas, stop_xray
+from backend.cores.xray.service import query_traffic_stats, stop_xray
 from backend.cores.hysteria.service import query_hysteria_traffic, stop_hysteria
 from backend.cores.singbox.service import query_singbox_traffic, stop_singbox
 from backend.scheduler_jobs.limits import enforce_client_limits_and_rules
 from backend.routes.system.status import global_traffic_api
 from backend.routes.security.management import get_top_traffic
-from backend.sentinel_core_bridge.traffic_sessions import reset_unified_traffic_stats
+from backend.sentinel_core_bridge.traffic_sessions import compute_traffic_deltas, reset_unified_traffic_stats
 
 @pytest.fixture(autouse=True)
 def cleanup_cores():
@@ -72,14 +72,13 @@ def test_real_cores_traffic_accounting_and_dashboard_aggregation(client, monkeyp
     # -------------------------------------------------------------
     # 1. SIMULATE TRAFFIC FOR XRAY
     # -------------------------------------------------------------
-    # Xray returns 500 MB down, 50 MB up for user_xray@domain.com
-    xray_stats = [
-        {"name": f"user>>>{email_xray}>>>traffic>>>downlink", "value": 500 * 1024 * 1024},
-        {"name": f"user>>>{email_xray}>>>traffic>>>uplink", "value": 50 * 1024 * 1024},
-        {"name": f"inbound>>>inbound-{ib_xray_1_id}>>>traffic>>>downlink", "value": 500 * 1024 * 1024},
-        {"name": f"inbound>>>inbound-{ib_xray_1_id}>>>traffic>>>uplink", "value": 50 * 1024 * 1024}
-    ]
-    process_stats_deltas(xray_stats)
+    # sentinel-core returns 500 MB down, 50 MB up delta for user_xray@domain.com
+    monkeypatch.setattr("backend.cores.xray.service.is_xray_running", lambda: True)
+    xray_deltas = compute_traffic_deltas({
+        email_xray: {"downBytes": 500 * 1024 * 1024, "upBytes": 50 * 1024 * 1024}
+    })
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=xray_deltas):
+        query_traffic_stats()
 
     # Verify Xray stats (No N-fold multiplication!)
     with db_session() as session:
@@ -93,10 +92,11 @@ def test_real_cores_traffic_accounting_and_dashboard_aggregation(client, monkeyp
     # 2. SIMULATE TRAFFIC FOR HYSTERIA 2
     # -------------------------------------------------------------
     monkeypatch.setattr("backend.cores.hysteria.service.is_hysteria_running", lambda: True)
-    monkeypatch.setattr("backend.sentinel_core_bridge.get_unified_traffic", lambda: {
+    hy_deltas = compute_traffic_deltas({
         email_hysteria: {"downBytes": 300 * 1024 * 1024, "upBytes": 30 * 1024 * 1024}
     })
-    query_hysteria_traffic()
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=hy_deltas):
+        query_hysteria_traffic()
 
     with db_session() as session:
         h_rec = session.query(ClientStats).filter_by(email=email_hysteria).first()
@@ -105,26 +105,24 @@ def test_real_cores_traffic_accounting_and_dashboard_aggregation(client, monkeyp
 
     # -------------------------------------------------------------
     # 3. SIMULATE TRAFFIC FOR SING-BOX (WITH CLOSED CONNECTIONS)
-    # _process_singbox_connection_data removed; sentinel-core (Go) handles
-    # all Clash API parsing. query_singbox_traffic() reads cumulative totals
-    # from SentinelGetUnifiedTraffic and calculates deltas in Python.
+    # All Clash API parsing and wrap-safe delta math execute inside Go sentinel-core.
     # -------------------------------------------------------------
     monkeypatch.setattr("backend.cores.singbox.service.is_singbox_running", lambda: True)
     reset_unified_traffic_stats()
 
     # Phase 1: sentinel-core reports cumulative 200 MB down, 20 MB up
-    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic",
-               return_value={email_singbox: {"downBytes": 200 * 1024 * 1024, "upBytes": 20 * 1024 * 1024}}), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", return_value=[]), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.register_external_connect"):
+    phase1_deltas = compute_traffic_deltas({
+        email_singbox: {"downBytes": 200 * 1024 * 1024, "upBytes": 20 * 1024 * 1024}
+    })
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=phase1_deltas):
         query_singbox_traffic()
 
     # Phase 2: old connection closed, new one opens — cumulative resets to 100 MB
-    # (sentinel-core resets counters when connections drop, Python treats as new delta)
-    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic",
-               return_value={email_singbox: {"downBytes": 100 * 1024 * 1024, "upBytes": 10 * 1024 * 1024}}), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", return_value=[]), \
-         patch("backend.sentinel_core_bridge.traffic_sessions.register_external_connect"):
+    # (Go ComputeTrafficDeltas detects counter wrap < baseline and treats 100 MB as new delta)
+    phase2_deltas = compute_traffic_deltas({
+        email_singbox: {"downBytes": 100 * 1024 * 1024, "upBytes": 10 * 1024 * 1024}
+    })
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=phase2_deltas):
         query_singbox_traffic()
 
     with db_session() as session:
@@ -210,11 +208,12 @@ def test_custom_token_uuid_and_bot_search_client_traffic_integration(monkeypatch
 
     # 1. Simulate Hysteria 2 traffic arriving for tokens 'token_alpha' and 'token_beta'
     monkeypatch.setattr("backend.cores.hysteria.service.is_hysteria_running", lambda: True)
-    monkeypatch.setattr("backend.sentinel_core_bridge.get_unified_traffic", lambda: {
+    token_deltas = compute_traffic_deltas({
         "token_alpha": {"downBytes": 45 * 1024 * 1024, "upBytes": 5 * 1024 * 1024},
-        "token_beta": {"downBytes": 80 * 1024 * 1024, "upBytes": 12 * 1024 * 1024}
+        "token_beta": {"downBytes": 80 * 1024 * 1024, "upBytes": 12 * 1024 * 1024},
     })
-    query_hysteria_traffic()
+    with patch("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic_deltas", return_value=token_deltas):
+        query_hysteria_traffic()
 
     # 2. Verify database records are updated non-zero
     with db_session() as session:
@@ -342,15 +341,47 @@ def test_hysteria2_multi_poll_and_client_reset_isolation(client, monkeypatch):
         assert rec_b.down == 0
 
 
+def _start_mock_clash_server(payload_ref: dict, secret: str = ""):
+    """Starts an ephemeral loopback HTTP server emulating Sing-box Clash API /connections."""
+    import json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if secret and self.headers.get("Authorization") != f"Bearer {secret}":
+                self.send_response(401)
+                self.end_headers()
+                return
+            if self.path.startswith("/connections"):
+                body = json.dumps(payload_ref).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, f"127.0.0.1:{server.server_address[1]}"
+
+
 def test_singbox_clash_api_direct_traffic_and_closed_connections(monkeypatch):
     """
-    Verifies that:
-    1. Direct Sing-box Clash API traffic (/connections) correctly attributes active connection deltas.
+    Verifies that via Go sentinel-core:
+    1. Sing-box Clash API traffic (/connections) with Bearer secret attributes active connection deltas.
     2. Closed connections (uploadTotal/downloadTotal - active deltas) are credited without byte loss.
     3. Multi-polling with static cumulative stats does not produce compounding inflation.
-    4. Client resets properly clear local cumulative and baseline stats.
+    4. Client resets properly isolate local baseline stats.
     """
-    import json
+    from backend.sentinel_core_bridge import configure_supervisor, push_core_log_line
     from backend.sentinel_core_bridge.traffic_sessions import (
         reset_unified_traffic_stats,
         sync_client_traffic_baseline,
@@ -378,7 +409,6 @@ def test_singbox_clash_api_direct_traffic_and_closed_connections(monkeypatch):
         session.add(c_stat)
         session.commit()
 
-    # Mock Clash API responses
     current_clash_payload = {
         "downloadTotal": 1024 * 1024,
         "uploadTotal": 256 * 1024,
@@ -389,82 +419,74 @@ def test_singbox_clash_api_direct_traffic_and_closed_connections(monkeypatch):
                 "download": 1024 * 1024,
                 "metadata": {
                     "sourceIP": "192.168.1.100",
-                    "sourcePort": 49152,
+                    "sourcePort": "49152",
                     "type": "vless-fallback",
                 }
             }
         ]
     }
 
-    class MockHTTPResponse:
-        def __init__(self, data):
-            self.data = data
-            self.status = 200
-        def read(self):
-            return json.dumps(self.data).encode("utf-8")
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            pass
+    secret = "e2e-clash-secret-1"
+    server, clash_addr = _start_mock_clash_server(current_clash_payload, secret=secret)
+    try:
+        configure_supervisor(clash_addr=clash_addr, clash_secret=secret)
+        push_core_log_line("sing-box", f"inbound/vless-fallback[101 0ms]: [{client_email}] inbound connection from 192.168.1.100:49152")
 
-    import urllib.request
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: MockHTTPResponse(current_clash_payload))
-    monkeypatch.setattr("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic", lambda: {})
-    monkeypatch.setattr("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", lambda: [
-        {"email": client_email, "core": "singbox", "ip": "192.168.1.100"}
-    ])
-
-    # Poll 1: Active connection with 1MB down, 256KB up
-    query_all_cores_traffic()
-
-    with db_session() as session:
-        rec = session.query(ClientStats).filter_by(email=client_email).first()
-        assert rec.down == 1024 * 1024, f"Expected 1MB down, got {rec.down}"
-        assert rec.up == 256 * 1024, f"Expected 256KB up, got {rec.up}"
-
-    # Poll 2: Connection closed! Total climbed to 3MB down, 768KB up
-    current_clash_payload["downloadTotal"] = 3 * 1024 * 1024
-    current_clash_payload["uploadTotal"] = 768 * 1024
-    current_clash_payload["connections"] = []  # No active connections!
-
-    query_all_cores_traffic()
-
-    with db_session() as session:
-        rec = session.query(ClientStats).filter_by(email=client_email).first()
-        assert rec.down == 3 * 1024 * 1024, f"Expected 3MB down, got {rec.down}"
-        assert rec.up == 768 * 1024, f"Expected 768KB up, got {rec.up}"
-
-    # Poll 3: Idle multi-polling - no new traffic
-    for _ in range(3):
+        # Poll 1: Active connection with 1MB down, 256KB up
         query_all_cores_traffic()
 
-    with db_session() as session:
-        rec = session.query(ClientStats).filter_by(email=client_email).first()
-        assert rec.down == 3 * 1024 * 1024, f"Expected 3MB down after idle poll, got {rec.down}"
-        assert rec.up == 768 * 1024, f"Expected 768KB up after idle poll, got {rec.up}"
+        with db_session() as session:
+            rec = session.query(ClientStats).filter_by(email=client_email).first()
+            assert rec.down == 1024 * 1024, f"Expected 1MB down, got {rec.down}"
+            assert rec.up == 256 * 1024, f"Expected 256KB up, got {rec.up}"
 
-    # Poll 4: Reset user stats and verify baseline isolation
-    reset_client_traffic_globally_db(client_email)
-    sync_client_traffic_baseline(client_email)
+        # Poll 2: Connection closed! Total climbed to 3MB down, 768KB up
+        current_clash_payload["downloadTotal"] = 3 * 1024 * 1024
+        current_clash_payload["uploadTotal"] = 768 * 1024
+        current_clash_payload["connections"] = []  # No active connections!
 
-    query_all_cores_traffic()
+        query_all_cores_traffic()
 
-    with db_session() as session:
-        rec = session.query(ClientStats).filter_by(email=client_email).first()
-        assert rec.down == 0, f"Expected 0 down after reset, got {rec.down}"
-        assert rec.up == 0, f"Expected 0 up after reset, got {rec.up}"
+        with db_session() as session:
+            rec = session.query(ClientStats).filter_by(email=client_email).first()
+            assert rec.down == 3 * 1024 * 1024, f"Expected 3MB down, got {rec.down}"
+            assert rec.up == 768 * 1024, f"Expected 768KB up, got {rec.up}"
+
+        # Poll 3: Idle multi-polling - no new traffic
+        for _ in range(3):
+            query_all_cores_traffic()
+
+        with db_session() as session:
+            rec = session.query(ClientStats).filter_by(email=client_email).first()
+            assert rec.down == 3 * 1024 * 1024, f"Expected 3MB down after idle poll, got {rec.down}"
+            assert rec.up == 768 * 1024, f"Expected 768KB up after idle poll, got {rec.up}"
+
+        # Poll 4: Reset user stats and verify baseline isolation
+        reset_client_traffic_globally_db(client_email)
+        sync_client_traffic_baseline(client_email)
+
+        query_all_cores_traffic()
+
+        with db_session() as session:
+            rec = session.query(ClientStats).filter_by(email=client_email).first()
+            assert rec.down == 0, f"Expected 0 down after reset, got {rec.down}"
+            assert rec.up == 0, f"Expected 0 up after reset, got {rec.up}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        configure_supervisor(clash_addr="127.0.0.1:9090", clash_secret="")
 
 
 def test_multiple_concurrent_clients_pushing_traffic_singbox(monkeypatch):
     """
-    Simulates multiple concurrent clients streaming and downloading traffic simultaneously on Sing-box.
+    Simulates multiple concurrent clients streaming and downloading traffic simultaneously on Sing-box via Go sentinel-core.
     Verifies:
     1. Independent per-client counters with multiple concurrent connections.
     2. Connection close attribution without cross-user leakage.
     3. Idempotent multi-polling without compounding inflation.
     4. Client reset baseline isolation.
     """
-    import json
+    from backend.sentinel_core_bridge import configure_supervisor, push_core_log_line
     from backend.sentinel_core_bridge.traffic_sessions import (
         reset_unified_traffic_stats,
         sync_client_traffic_baseline,
@@ -505,126 +527,103 @@ def test_multiple_concurrent_clients_pushing_traffic_singbox(monkeypatch):
         "connections": []
     }
 
-    class MockHTTPResponse:
-        def __init__(self, data):
-            self.data = data
-            self.status = 200
-        def read(self):
-            return json.dumps(self.data).encode("utf-8")
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            pass
+    secret = "e2e-clash-secret-multi"
+    server, clash_addr = _start_mock_clash_server(current_clash_payload, secret=secret)
+    try:
+        configure_supervisor(clash_addr=clash_addr, clash_secret=secret)
+        push_core_log_line("sing-box", f"inbound/vless-fallback[201 0ms]: [{user_alpha}] inbound connection from 198.51.100.10:10001")
+        push_core_log_line("sing-box", f"inbound/vless-fallback[202 0ms]: [{user_alpha}] inbound connection from 198.51.100.10:10002")
+        push_core_log_line("sing-box", f"inbound/vless-fallback[203 0ms]: [{user_beta}] inbound connection from 198.51.100.20:20001")
+        push_core_log_line("sing-box", f"inbound/vless-fallback[204 0ms]: [{user_gamma}] inbound connection from 198.51.100.30:30001")
 
-    import urllib.request
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: MockHTTPResponse(current_clash_payload))
-    monkeypatch.setattr("backend.sentinel_core_bridge.traffic_sessions.get_unified_traffic", lambda: {})
-    monkeypatch.setattr("backend.sentinel_core_bridge.traffic_sessions.get_active_sessions", lambda: [
-        {"email": user_alpha, "core": "singbox", "ip": "198.51.100.10"},
-        {"email": user_beta, "core": "singbox", "ip": "198.51.100.20"},
-        {"email": user_gamma, "core": "singbox", "ip": "198.51.100.30"},
-    ])
+        # PHASE 1: Concurrent streaming (Alpha 2 conns, Beta 1 conn, Gamma 1 conn)
+        current_clash_payload["downloadTotal"] = 17 * 1024 * 1024
+        current_clash_payload["uploadTotal"] = 1700 * 1024
+        current_clash_payload["connections"] = [
+            {"id": "conn-a1", "download": 7 * 1024 * 1024, "upload": 700 * 1024, "metadata": {"sourceIP": "198.51.100.10", "sourcePort": "10001", "type": "vless-fallback"}},
+            {"id": "conn-a2", "download": 3 * 1024 * 1024, "upload": 300 * 1024, "metadata": {"sourceIP": "198.51.100.10", "sourcePort": "10002", "type": "vless-fallback"}},
+            {"id": "conn-b1", "download": 5 * 1024 * 1024, "upload": 500 * 1024, "metadata": {"sourceIP": "198.51.100.20", "sourcePort": "20001", "type": "vless-fallback"}},
+            {"id": "conn-g1", "download": 2 * 1024 * 1024, "upload": 200 * 1024, "metadata": {"sourceIP": "198.51.100.30", "sourcePort": "30001", "type": "vless-fallback"}},
+        ]
 
-    # -------------------------------------------------------------
-    # PHASE 1: Concurrent streaming (Alpha 2 conns, Beta 1 conn, Gamma 1 conn)
-    # Alpha: 7MB + 3MB = 10MB down, 1MB up
-    # Beta: 5MB down, 500KB up
-    # Gamma: 2MB down, 200KB up
-    # Grand Total: 17MB down, 1.7MB up
-    # -------------------------------------------------------------
-    current_clash_payload["downloadTotal"] = 17 * 1024 * 1024
-    current_clash_payload["uploadTotal"] = 1700 * 1024
-    current_clash_payload["connections"] = [
-        {"id": "conn-a1", "download": 7 * 1024 * 1024, "upload": 700 * 1024, "metadata": {"sourceIP": "198.51.100.10", "sourcePort": 10001, "type": "vless-fallback"}},
-        {"id": "conn-a2", "download": 3 * 1024 * 1024, "upload": 300 * 1024, "metadata": {"sourceIP": "198.51.100.10", "sourcePort": 10002, "type": "vless-fallback"}},
-        {"id": "conn-b1", "download": 5 * 1024 * 1024, "upload": 500 * 1024, "metadata": {"sourceIP": "198.51.100.20", "sourcePort": 20001, "type": "vless-fallback"}},
-        {"id": "conn-g1", "download": 2 * 1024 * 1024, "upload": 200 * 1024, "metadata": {"sourceIP": "198.51.100.30", "sourcePort": 30001, "type": "vless-fallback"}},
-    ]
-
-    query_all_cores_traffic()
-
-    with db_session() as session:
-        rec_a = session.query(ClientStats).filter_by(email=user_alpha).first()
-        rec_b = session.query(ClientStats).filter_by(email=user_beta).first()
-        rec_c = session.query(ClientStats).filter_by(email=user_gamma).first()
-
-        assert rec_a.down == 10 * 1024 * 1024, f"Phase 1 Alpha expected 10MB down, got {rec_a.down}"
-        assert rec_a.up == 1000 * 1024, f"Phase 1 Alpha expected 1MB up, got {rec_a.up}"
-
-        assert rec_b.down == 5 * 1024 * 1024, f"Phase 1 Beta expected 5MB down, got {rec_b.down}"
-        assert rec_b.up == 500 * 1024, f"Phase 1 Beta expected 500KB up, got {rec_b.up}"
-
-        assert rec_c.down == 2 * 1024 * 1024, f"Phase 1 Gamma expected 2MB down, got {rec_c.down}"
-        assert rec_c.up == 200 * 1024, f"Phase 1 Gamma expected 200KB up, got {rec_c.up}"
-
-    # -------------------------------------------------------------
-    # PHASE 2: Alpha adds +5MB, Beta adds +5MB, Gamma transfers +3MB and DISCONNECTS!
-    # Alpha total = 15MB down, 1.5MB up
-    # Beta total = 10MB down, 1.0MB up
-    # Gamma total = 5MB down, 500KB up
-    # Grand Total: 30MB down, 3.0MB up
-    # -------------------------------------------------------------
-    current_clash_payload["downloadTotal"] = 30 * 1024 * 1024
-    current_clash_payload["uploadTotal"] = 3000 * 1024
-    current_clash_payload["connections"] = [
-        {"id": "conn-a1", "download": 10 * 1024 * 1024, "upload": 1000 * 1024, "metadata": {"sourceIP": "198.51.100.10", "sourcePort": 10001, "type": "vless-fallback"}},
-        {"id": "conn-a2", "download": 5 * 1024 * 1024, "upload": 500 * 1024, "metadata": {"sourceIP": "198.51.100.10", "sourcePort": 10002, "type": "vless-fallback"}},
-        {"id": "conn-b1", "download": 10 * 1024 * 1024, "upload": 1000 * 1024, "metadata": {"sourceIP": "198.51.100.20", "sourcePort": 20001, "type": "vless-fallback"}},
-        # conn-g1 is closed/gone
-    ]
-
-    query_all_cores_traffic()
-
-    with db_session() as session:
-        rec_a = session.query(ClientStats).filter_by(email=user_alpha).first()
-        rec_b = session.query(ClientStats).filter_by(email=user_beta).first()
-        rec_c = session.query(ClientStats).filter_by(email=user_gamma).first()
-
-        assert rec_a.down == 15 * 1024 * 1024, f"Phase 2 Alpha expected 15MB down, got {rec_a.down}"
-        assert rec_a.up == 1500 * 1024, f"Phase 2 Alpha expected 1.5MB up, got {rec_a.up}"
-
-        assert rec_b.down == 10 * 1024 * 1024, f"Phase 2 Beta expected 10MB down, got {rec_b.down}"
-        assert rec_b.up == 1000 * 1024, f"Phase 2 Beta expected 1MB up, got {rec_b.up}"
-
-        assert rec_c.down == 5 * 1024 * 1024, f"Phase 2 Gamma expected 5MB down, got {rec_c.down}"
-        assert rec_c.up == 500 * 1024, f"Phase 2 Gamma expected 500KB up, got {rec_c.up}"
-
-    # -------------------------------------------------------------
-    # PHASE 3: Idempotent multi-polling (no new traffic)
-    # -------------------------------------------------------------
-    for _ in range(3):
         query_all_cores_traffic()
 
-    with db_session() as session:
-        rec_a = session.query(ClientStats).filter_by(email=user_alpha).first()
-        rec_b = session.query(ClientStats).filter_by(email=user_beta).first()
-        rec_c = session.query(ClientStats).filter_by(email=user_gamma).first()
+        with db_session() as session:
+            rec_a = session.query(ClientStats).filter_by(email=user_alpha).first()
+            rec_b = session.query(ClientStats).filter_by(email=user_beta).first()
+            rec_c = session.query(ClientStats).filter_by(email=user_gamma).first()
 
-        assert rec_a.down == 15 * 1024 * 1024
-        assert rec_b.down == 10 * 1024 * 1024
-        assert rec_c.down == 5 * 1024 * 1024
+            assert rec_a.down == 10 * 1024 * 1024, f"Phase 1 Alpha expected 10MB down, got {rec_a.down}"
+            assert rec_a.up == 1000 * 1024, f"Phase 1 Alpha expected 1MB up, got {rec_a.up}"
 
-    # -------------------------------------------------------------
-    # PHASE 4: Reset Alpha only, ensure Beta & Gamma remain unchanged
-    # -------------------------------------------------------------
-    reset_client_traffic_globally_db(user_alpha)
-    sync_client_traffic_baseline(user_alpha)
+            assert rec_b.down == 5 * 1024 * 1024, f"Phase 1 Beta expected 5MB down, got {rec_b.down}"
+            assert rec_b.up == 500 * 1024, f"Phase 1 Beta expected 500KB up, got {rec_b.up}"
 
-    query_all_cores_traffic()
+            assert rec_c.down == 2 * 1024 * 1024, f"Phase 1 Gamma expected 2MB down, got {rec_c.down}"
+            assert rec_c.up == 200 * 1024, f"Phase 1 Gamma expected 200KB up, got {rec_c.up}"
 
-    with db_session() as session:
-        rec_a = session.query(ClientStats).filter_by(email=user_alpha).first()
-        rec_b = session.query(ClientStats).filter_by(email=user_beta).first()
-        rec_c = session.query(ClientStats).filter_by(email=user_gamma).first()
+        # PHASE 2: Alpha adds +5MB, Beta adds +5MB, Gamma transfers +3MB and DISCONNECTS!
+        current_clash_payload["downloadTotal"] = 30 * 1024 * 1024
+        current_clash_payload["uploadTotal"] = 3000 * 1024
+        current_clash_payload["connections"] = [
+            {"id": "conn-a1", "download": 10 * 1024 * 1024, "upload": 1000 * 1024, "metadata": {"sourceIP": "198.51.100.10", "sourcePort": "10001", "type": "vless-fallback"}},
+            {"id": "conn-a2", "download": 5 * 1024 * 1024, "upload": 500 * 1024, "metadata": {"sourceIP": "198.51.100.10", "sourcePort": "10002", "type": "vless-fallback"}},
+            {"id": "conn-b1", "download": 10 * 1024 * 1024, "upload": 1000 * 1024, "metadata": {"sourceIP": "198.51.100.20", "sourcePort": "20001", "type": "vless-fallback"}},
+            # conn-g1 is closed/gone
+        ]
 
-        assert rec_a.down == 0, f"Expected Alpha reset to 0, got {rec_a.down}"
-        assert rec_a.up == 0, f"Expected Alpha reset to 0, got {rec_a.up}"
+        query_all_cores_traffic()
 
-        assert rec_b.down == 10 * 1024 * 1024, f"Expected Beta unchanged at 10MB, got {rec_b.down}"
-        assert rec_b.up == 1000 * 1024, f"Expected Beta unchanged at 1MB, got {rec_b.up}"
+        with db_session() as session:
+            rec_a = session.query(ClientStats).filter_by(email=user_alpha).first()
+            rec_b = session.query(ClientStats).filter_by(email=user_beta).first()
+            rec_c = session.query(ClientStats).filter_by(email=user_gamma).first()
 
-        assert rec_c.down == 5 * 1024 * 1024, f"Expected Gamma unchanged at 5MB, got {rec_c.down}"
-        assert rec_c.up == 500 * 1024, f"Expected Gamma unchanged at 500KB, got {rec_c.up}"
+            assert rec_a.down == 15 * 1024 * 1024, f"Phase 2 Alpha expected 15MB down, got {rec_a.down}"
+            assert rec_a.up == 1500 * 1024, f"Phase 2 Alpha expected 1.5MB up, got {rec_a.up}"
+
+            assert rec_b.down == 10 * 1024 * 1024, f"Phase 2 Beta expected 10MB down, got {rec_b.down}"
+            assert rec_b.up == 1000 * 1024, f"Phase 2 Beta expected 1MB up, got {rec_b.up}"
+
+            assert rec_c.down == 5 * 1024 * 1024, f"Phase 2 Gamma expected 5MB down, got {rec_c.down}"
+            assert rec_c.up == 500 * 1024, f"Phase 2 Gamma expected 500KB up, got {rec_c.up}"
+
+        # PHASE 3: Idempotent multi-polling (no new traffic)
+        for _ in range(3):
+            query_all_cores_traffic()
+
+        with db_session() as session:
+            rec_a = session.query(ClientStats).filter_by(email=user_alpha).first()
+            rec_b = session.query(ClientStats).filter_by(email=user_beta).first()
+            rec_c = session.query(ClientStats).filter_by(email=user_gamma).first()
+
+            assert rec_a.down == 15 * 1024 * 1024
+            assert rec_b.down == 10 * 1024 * 1024
+            assert rec_c.down == 5 * 1024 * 1024
+
+        # PHASE 4: Reset Alpha only, ensure Beta & Gamma remain unchanged
+        reset_client_traffic_globally_db(user_alpha)
+        sync_client_traffic_baseline(user_alpha)
+
+        query_all_cores_traffic()
+
+        with db_session() as session:
+            rec_a = session.query(ClientStats).filter_by(email=user_alpha).first()
+            rec_b = session.query(ClientStats).filter_by(email=user_beta).first()
+            rec_c = session.query(ClientStats).filter_by(email=user_gamma).first()
+
+            assert rec_a.down == 0, f"Expected Alpha reset to 0, got {rec_a.down}"
+            assert rec_a.up == 0, f"Expected Alpha reset to 0, got {rec_a.up}"
+
+            assert rec_b.down == 10 * 1024 * 1024, f"Expected Beta unchanged at 10MB, got {rec_b.down}"
+            assert rec_b.up == 1000 * 1024, f"Expected Beta unchanged at 1MB, got {rec_b.up}"
+
+            assert rec_c.down == 5 * 1024 * 1024, f"Expected Gamma unchanged at 5MB, got {rec_c.down}"
+            assert rec_c.up == 500 * 1024, f"Expected Gamma unchanged at 500KB, got {rec_c.up}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        configure_supervisor(clash_addr="127.0.0.1:9090", clash_secret="")
 
 
 

@@ -19,6 +19,7 @@ import {
 
 import { generateUUID } from "./ui.js";
 import { t } from "./i18n.js";
+import { ui } from "../facade/index.js";
 
 export { activeInboundId, activeInboundProtocol, editModeClientEmail };
 
@@ -102,76 +103,40 @@ function generateRandomUsername() {
 }
 
 export function setupClientListeners(loadInboundsCallback) {
-    const addClientBtn = document.getElementById("add-client-btn");
-    if (addClientBtn) {
-        addClientBtn.addEventListener("click", () => {
-            const clientForm = document.getElementById("client-form");
+    ui.bindActions({
+        "clientsModal.addClientBtn": () => {
+            const clientForm = ui.el("clientModal.form");
             if (clientForm) clientForm.reset();
             setEditModeEmail(null);
-            const emailInput = document.getElementById("c-email");
-            if (emailInput) {
-                emailInput.disabled = false;
-                emailInput.value = generateRandomUsername();
-            }
-            const modalTitle = document.getElementById("client-modal-title");
-            if (modalTitle) modalTitle.innerText = t("client_add_title", "Добавление клиента");
-            
-            const ibIdInput = document.getElementById("client-ib-id");
-            if (ibIdInput) ibIdInput.value = activeInboundId || "";
-            
-            const flowGroup = document.getElementById("client-flow-group");
-            const vmessGroup = document.getElementById("client-vmess-group");
-            
-            if (flowGroup) flowGroup.style.display = (activeInboundProtocol === "vless") ? "block" : "none";
-            if (vmessGroup) vmessGroup.style.display = (activeInboundProtocol === "vmess") ? "block" : "none";
-            
-            const uuidInput = document.getElementById("c-uuid");
-            if (uuidInput) {
-                if (activeInboundProtocol === "vless" || activeInboundProtocol === "vmess") {
-                    uuidInput.value = generateUUID();
-                } else {
-                    uuidInput.value = generateClientPassword(16);
-                }
-            }
-            
-            const limitIpInput = document.getElementById("c-limit-ip");
-            if (limitIpInput) limitIpInput.value = 0;
-            const allowedIpsInput = document.getElementById("c-allowed-ips");
-            if (allowedIpsInput) allowedIpsInput.value = "";
-            const enableInput = document.getElementById("c-enable");
-            if (enableInput) enableInput.checked = true;
-            
-            const clientModal = document.getElementById("client-modal");
-            if (clientModal) clientModal.classList.add("active");
-        });
-    }
-    
-    const genEmailBtn = document.getElementById("c-gen-email-btn");
-    if (genEmailBtn) {
-        genEmailBtn.addEventListener("click", () => {
-            const emailInput = document.getElementById("c-email");
-            if (emailInput) emailInput.value = generateRandomUsername();
-        });
-    }
-    
-    const genUuidBtn = document.getElementById("c-gen-uuid-btn");
-    if (genUuidBtn) {
-        genUuidBtn.addEventListener("click", () => {
-            const uuidInput = document.getElementById("c-uuid");
-            if (uuidInput) {
-                if (activeInboundProtocol === "vless" || activeInboundProtocol === "vmess") {
-                    uuidInput.value = generateUUID();
-                } else {
-                    uuidInput.value = generateClientPassword(16);
-                }
-            }
-        });
-    }
-    
-    const clientForm = document.getElementById("client-form");
-    if (clientForm) {
-        clientForm.addEventListener("submit", (e) => {
+            ui.setDisabled("clientModal.email", false);
+            ui.setValue("clientModal.email", generateRandomUsername());
+            ui.setText("clientModal.title", t("client_add_title", "Добавление клиента"));
+            ui.setValue("clientModal.inboundId", activeInboundId || "");
+
+            ui.setVisible("clientModal.flowGroup", activeInboundProtocol === "vless", { display: "flex" });
+            ui.setVisible("clientModal.vmessGroup", activeInboundProtocol === "vmess", { display: "block" });
+
+            const nextSecret = (activeInboundProtocol === "vless" || activeInboundProtocol === "vmess")
+                ? generateUUID()
+                : generateClientPassword(16);
+            ui.setValue("clientModal.uuid", nextSecret);
+            ui.setValue("clientModal.limitIp", 0);
+            ui.setValue("clientModal.allowedIps", "");
+            ui.setValue("clientModal.enable", true);
+
+            ui.openModal("clientModal.root");
+        },
+        "clientModal.genEmailBtn": () => {
+            ui.setValue("clientModal.email", generateRandomUsername());
+        },
+        "clientModal.genUuidBtn": () => {
+            const nextSecret = (activeInboundProtocol === "vless" || activeInboundProtocol === "vmess")
+                ? generateUUID()
+                : generateClientPassword(16);
+            ui.setValue("clientModal.uuid", nextSecret);
+        },
+        "clientModal.form": (e) => {
             handleClientFormSubmit(e, loadInboundsCallback);
-        });
-    }
+        },
+    });
 }

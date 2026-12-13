@@ -1,12 +1,157 @@
 import { apiFetch } from "../../../api.js";
 import { showToast } from "../../../ui.js";
-import { t } from "../../../i18n.js";
-import { renderDynamicOutboundForm, isSupportedByEngine } from "../../inbounds/schema-renderer.js";
+import { t, tHtml } from "../../../i18n.js";
+import { renderDynamicOutboundForm, isSupportedByEngine, normalizeEngineId } from "../../inbounds/schema-renderer.js";
 import { outboundsCache, loadOutbounds } from "./table_render.js";
 import { enhanceAllSelects } from "../../../components/customSelect.js";
+import { ui } from "../../../../facade/index.js";
 
 let cachedSchema = null;
 let currentOutboundValues = {};
+let cachedOutboundsList = Array.isArray(outboundsCache) ? outboundsCache : [];
+
+function pickConcreteEngine(proto, cap, enginesList = [], settingsObj = null, streamObj = null, preferredEngine = "") {
+    const engineIds = (Array.isArray(enginesList) ? enginesList : []).map(e => normalizeEngineId(e.id || e)).filter(Boolean);
+    const capEngines = (cap && Array.isArray(cap.supportedEngines) ? cap.supportedEngines : [])
+        .map(e => normalizeEngineId(e))
+        .filter(e => engineIds.length === 0 || engineIds.includes(e));
+    const allowed = capEngines.length > 0 ? capEngines : (engineIds.length > 0 ? engineIds : ["xray-core"]);
+
+    const normPref = normalizeEngineId(preferredEngine);
+    if (normPref && allowed.includes(normPref)) {
+        return normPref;
+    }
+
+    const tls = (streamObj && streamObj.tlsSettings) || {};
+    const hasPin = Boolean(tls.pinnedPeerCertSha256 || (settingsObj && (settingsObj.pinnedPeerCertSha256 || settingsObj.pin_sha256)));
+    const hasAllowInsecure = Boolean(tls.allowInsecure === true || (settingsObj && (settingsObj.allowInsecure === true || settingsObj.insecure === true)));
+    const hasSingboxMarkers = Boolean(
+        (settingsObj && (
+            settingsObj.detour
+            || settingsObj.connectTimeout
+            || settingsObj.domainResolver
+            || settingsObj.multiplexProtocol
+            || settingsObj.udpOverTcp
+            || settingsObj.udpOverStream
+            || settingsObj.workers
+            || settingsObj.system
+            || settingsObj.bbrProfile
+            || settingsObj.idleSessionCheckInterval
+            || settingsObj.quicCongestionControl
+        ))
+        || tls.certificatePublicKeySha256
+        || tls.disableSni
+        || tls.fragment
+        || tls.recordFragment
+        || tls.echQueryServerName
+        || tls.clientCertificatePath
+    );
+
+    if (["tuic", "shadowtls", "anytls", "naive", "hysteria1"].includes(proto)) {
+        if (allowed.includes("sing-box")) return "sing-box";
+    }
+    if (hasSingboxMarkers && allowed.includes("sing-box")) {
+        return "sing-box";
+    }
+    if (streamObj && (streamObj.network === "xhttp" || streamObj.xhttpSettings || streamObj.realitySettings || streamObj.hysteriaSettings)) {
+        if (allowed.includes("xray-core")) return "xray-core";
+    }
+    if (hasPin) {
+        if (allowed.includes("xray-core")) return "xray-core";
+    }
+    if (hasAllowInsecure && !hasPin) {
+        if (proto === "hysteria2" && allowed.includes("hysteria2")) return "hysteria2";
+        if (allowed.includes("sing-box")) return "sing-box";
+    }
+    if (allowed.includes("xray-core")) return "xray-core";
+    return allowed[0] || "xray-core";
+}
+
+const PREFERRED_PROTOCOL_ORDER = [
+    "vless", "hysteria2", "trojan", "shadowsocks", "vmess",
+    "anytls", "naive", "tuic", "shadowtls", "hysteria1",
+    "wireguard", "socks", "http", "masque", "warp",
+    "loopback", "dns", "freedom", "blackhole",
+];
+
+function populateProtocolOptions(protocolSelect, outboundProtocols, activeEngine = "", preferredProto = "") {
+    if (!protocolSelect) return;
+    const prevProto = preferredProto || protocolSelect.value || currentOutboundValues.protocol || "vless";
+    protocolSelect.innerHTML = "";
+
+    const addOptionIfSupported = (pk) => {
+        const cap = outboundProtocols[pk];
+        if (activeEngine && cap && !isSupportedByEngine(cap.supportedEngines, activeEngine)) {
+            return;
+        }
+        const opt = document.createElement("option");
+        opt.value = pk;
+        opt.textContent = cap ? cap.displayName : pk.toUpperCase();
+        protocolSelect.appendChild(opt);
+    };
+
+    PREFERRED_PROTOCOL_ORDER.forEach(addOptionIfSupported);
+    Object.keys(outboundProtocols).forEach(pk => {
+        if (!PREFERRED_PROTOCOL_ORDER.includes(pk) && pk !== "direct" && pk !== "block" && pk !== "ss" && pk !== "socks5" && pk !== "wg") {
+            addOptionIfSupported(pk);
+        }
+    });
+
+    const allowedVals = Array.from(protocolSelect.options).map(o => o.value);
+    if (allowedVals.includes(prevProto)) {
+        protocolSelect.value = prevProto;
+    } else if (allowedVals.length > 0) {
+        protocolSelect.value = allowedVals[0];
+        currentOutboundValues.protocol = allowedVals[0];
+    }
+}
+
+function chooseEngineForImportedLink(parsed, cap, enginesList = []) {
+    const proto = String((parsed && parsed.protocol) || "").toLowerCase();
+    const engineIds = (Array.isArray(enginesList) ? enginesList : []).map(e => normalizeEngineId(e.id || e)).filter(Boolean);
+    const rawCapEngines = (cap && Array.isArray(cap.supportedEngines) && cap.supportedEngines.length > 0)
+        ? cap.supportedEngines
+        : ["xray-core"];
+    const allowed = rawCapEngines
+        .map(e => normalizeEngineId(e))
+        .filter(e => engineIds.length === 0 || engineIds.includes(e));
+    const candidates = allowed.length > 0 ? allowed : (engineIds.length > 0 ? engineIds : ["xray-core"]);
+
+    if (["tuic", "shadowtls", "anytls", "naive", "hysteria1"].includes(proto)) {
+        if (candidates.includes("sing-box")) return "sing-box";
+    }
+    if (proto === "hysteria2") {
+        if (candidates.includes("hysteria2")) return "hysteria2";
+        if (candidates.includes("sing-box")) return "sing-box";
+        if (candidates.includes("xray-core")) return "xray-core";
+    }
+    if (parsed && parsed.allowInsecure && !parsed.pinnedPeerCertSha256) {
+        if (candidates.includes("sing-box")) return "sing-box";
+        if (candidates.includes("hysteria2")) return "hysteria2";
+    }
+    if (candidates.includes("xray-core")) return "xray-core";
+    return candidates[0] || "xray-core";
+}
+
+function syncDefaultsForProtocol(cap, valuesObj, resetSelectsToAllowed = false) {
+    if (!cap || !Array.isArray(cap.tabDefinitions) || !valuesObj) return;
+    for (const tab of cap.tabDefinitions) {
+        for (const group of (tab.groups || [])) {
+            for (const field of (group.fields || [])) {
+                if (!field.targetField) continue;
+                const cur = valuesObj[field.targetField];
+                if (field.type === "select" && Array.isArray(field.options) && field.options.length > 0) {
+                    const allowed = field.options.map(o => String(o.value ?? ""));
+                    if (cur === undefined || (resetSelectsToAllowed && !allowed.includes(String(cur)))) {
+                        valuesObj[field.targetField] = field.default !== undefined ? field.default : (field.options[0].value ?? "");
+                    }
+                } else if (cur === undefined && field.default !== undefined) {
+                    valuesObj[field.targetField] = field.default;
+                }
+            }
+        }
+    }
+}
 
 export async function fetchOutboundSchema() {
     if (cachedSchema && cachedSchema.outboundProtocols) {
@@ -25,79 +170,45 @@ export async function fetchOutboundSchema() {
 }
 
 export async function openOutboundModal(id = null) {
-    const modal = document.getElementById("outbound-modal");
+    const modal = ui.el("outboundModal.root");
     if (!modal) return;
 
-    const form = document.getElementById("outbound-form");
+    const form = ui.el("outboundModal.form");
     if (form) form.reset();
 
-    const titleEl = document.getElementById("outbound-modal-title");
-    if (titleEl) {
-        titleEl.innerText = id ? t("routing_modal_edit_outbound", "Редактирование исходящего подключения") : t("routing_modal_create_outbound", "Создание исходящего подключения");
-    }
+    ui.setText(
+        "outboundModal.title",
+        id ? t("routing_modal_edit_outbound", "Редактирование исходящего подключения") : t("routing_modal_create_outbound", "Создание исходящего подключения")
+    );
 
-    const idInput = document.getElementById("ob-id");
-    if (idInput) idInput.value = id || "";
-
-    const linkInput = document.getElementById("ob-import-link");
-    if (linkInput) linkInput.value = "";
+    ui.setValue("outboundModal.id", id || "");
+    ui.setValue("outboundModal.importLink", "");
 
     const schema = await fetchOutboundSchema();
     const outboundProtocols = (schema && schema.outboundProtocols) ? schema.outboundProtocols : {};
-    const engineSelect = document.getElementById("ob-engine");
-    const protocolSelect = document.getElementById("ob-protocol");
+    const engineSelect = ui.el("outboundModal.engine");
+    const protocolSelect = ui.el("outboundModal.protocol");
 
-    // 1a. Populate Target Engine Selector dynamically from schema.engines
+    const enginesList = (schema && Array.isArray(schema.engines)) ? schema.engines : [];
+
+    // 1a. Populate Target Engine Selector dynamically from schema.engines (no Auto mixing)
     if (engineSelect) {
-        const prevEng = engineSelect.value || "";
-        engineSelect.innerHTML = `<option value="">${t("routing_opt_engine_auto", "Auto (Все доступные опции)")}</option>`;
-        (schema && Array.isArray(schema.engines) ? schema.engines : []).forEach(eng => {
+        engineSelect.innerHTML = "";
+        enginesList.forEach(eng => {
             const opt = document.createElement("option");
             opt.value = eng.id;
             opt.textContent = eng.name || eng.id;
             engineSelect.appendChild(opt);
         });
-        engineSelect.value = prevEng;
     }
 
-    // 1b. Populate Protocol Select Options Dynamically from Core Schema (filtered by engine if chosen)
-    function populateProtocolSelect(activeEngine = "") {
-        if (!protocolSelect) return;
-        const prevProto = protocolSelect.value || currentOutboundValues.protocol || "vless";
-        protocolSelect.innerHTML = "";
-        const protoKeys = ["vless", "hysteria2", "trojan", "shadowsocks", "vmess", "tuic", "shadowtls", "wireguard", "socks", "http", "warp", "freedom", "blackhole"];
+    const populateProtocolSelect = (activeEngine = "") => {
+        populateProtocolOptions(protocolSelect, outboundProtocols, activeEngine);
+    };
 
-        const addOptionIfSupported = (pk) => {
-            const cap = outboundProtocols[pk];
-            if (activeEngine && cap && !isSupportedByEngine(cap.supportedEngines, activeEngine)) {
-                return;
-            }
-            const opt = document.createElement("option");
-            opt.value = pk;
-            opt.textContent = cap ? cap.displayName : pk.toUpperCase();
-            protocolSelect.appendChild(opt);
-        };
-
-        protoKeys.forEach(addOptionIfSupported);
-        Object.keys(outboundProtocols).forEach(pk => {
-            if (!protoKeys.includes(pk) && pk !== "direct" && pk !== "block" && pk !== "ss" && pk !== "socks5" && pk !== "wg") {
-                addOptionIfSupported(pk);
-            }
-        });
-
-        const allowedVals = Array.from(protocolSelect.options).map(o => o.value);
-        if (allowedVals.includes(prevProto)) {
-            protocolSelect.value = prevProto;
-        } else if (allowedVals.length > 0) {
-            protocolSelect.value = allowedVals[0];
-            currentOutboundValues.protocol = allowedVals[0];
-        }
-    }
-
-    populateProtocolSelect(engineSelect ? engineSelect.value : "");
-
-    // 2. Prepare Current Values
+    // 2. Prepare Current Values & Select Concrete Engine
     currentOutboundValues = {};
+    let initialEngine = pickConcreteEngine("vless", outboundProtocols["vless"], enginesList);
 
     if (id) {
         // Load existing outbound
@@ -114,28 +225,80 @@ export async function openOutboundModal(id = null) {
             if (proto === "direct") proto = "freedom";
             if (proto === "block") proto = "blackhole";
 
+            initialEngine = pickConcreteEngine(proto, outboundProtocols[proto], enginesList, settingsObj, streamObj);
+            if (engineSelect) {
+                engineSelect.value = initialEngine;
+            }
+            populateProtocolSelect(engineSelect ? engineSelect.value : initialEngine);
+
+            const backupList = Array.isArray(settingsObj.backup_outbounds)
+                ? settingsObj.backup_outbounds.filter(Boolean)
+                : (settingsObj.fallback_outbound ? [settingsObj.fallback_outbound] : []);
+
             currentOutboundValues = {
                 remark: ob.remark || "",
                 tag: ob.tag || "",
                 protocol: proto,
                 enable: ob.enable !== 0,
-                fallback_outbound: settingsObj.fallback_outbound || (settingsObj.backup_outbounds && settingsObj.backup_outbounds[0]) || "",
+                backup_outbounds: backupList,
+                fallback_outbound: settingsObj.fallback_outbound || backupList[0] || "",
                 fallback_strategy: settingsObj.fallback_strategy || "priority",
                 health_check_interval: settingsObj.health_check_interval || 30,
+                health_check_url: settingsObj.health_check_url || "",
                 ...settingsObj,
                 ...streamObj
             };
+
+            if (settingsObj.response && typeof settingsObj.response === "object" && settingsObj.response.type) {
+                currentOutboundValues.responseType = settingsObj.response.type;
+            }
+            if (settingsObj.muxConfig && typeof settingsObj.muxConfig === "object") {
+                currentOutboundValues.mux = Boolean(settingsObj.muxConfig.enabled);
+                if (settingsObj.muxConfig.concurrency !== undefined) currentOutboundValues.muxConcurrency = settingsObj.muxConfig.concurrency;
+                if (settingsObj.muxConfig.xudpConcurrency !== undefined) currentOutboundValues.xudpConcurrency = settingsObj.muxConfig.xudpConcurrency;
+                if (settingsObj.muxConfig.xudpProxyUDP443) currentOutboundValues.xudpProxyUDP443 = settingsObj.muxConfig.xudpProxyUDP443;
+            }
+            if (settingsObj.peers && settingsObj.peers[0] && settingsObj.peers[0].preSharedKey) {
+                currentOutboundValues.preSharedKey = settingsObj.peers[0].preSharedKey;
+            }
+            if (streamObj.sockopt && typeof streamObj.sockopt === "object") {
+                const so = streamObj.sockopt;
+                if (so.mark !== undefined) {
+                    currentOutboundValues.mark = so.mark;
+                    currentOutboundValues.sockoptMark = so.mark;
+                }
+                if (so.tcpFastOpen !== undefined) currentOutboundValues.tcpFastOpen = Boolean(so.tcpFastOpen);
+                if (so.dialerProxy) currentOutboundValues.dialerProxy = so.dialerProxy;
+                if (so.detour) currentOutboundValues.detour = so.detour;
+                if (so.connectTimeout) currentOutboundValues.connectTimeout = so.connectTimeout;
+                if (so.domainResolver) currentOutboundValues.domainResolver = so.domainResolver;
+                if (so.udpFragment !== undefined) currentOutboundValues.udpFragment = Boolean(so.udpFragment);
+                if (so.reuseAddr !== undefined) currentOutboundValues.reuseAddr = Boolean(so.reuseAddr);
+                if (so.interface) currentOutboundValues.interface = so.interface;
+                if (so.domainStrategy) currentOutboundValues.domainStrategy = so.domainStrategy;
+                if (so.tcpMptcp !== undefined) currentOutboundValues.tcpMptcp = Boolean(so.tcpMptcp);
+            }
+            if (streamObj.finalmask && typeof streamObj.finalmask === "object") {
+                currentOutboundValues.finalmask = streamObj.finalmask;
+                if (streamObj.finalmask.quicParams) {
+                    if (streamObj.finalmask.quicParams.brutalUp) currentOutboundValues.brutalUp = streamObj.finalmask.quicParams.brutalUp;
+                    if (streamObj.finalmask.quicParams.brutalDown) currentOutboundValues.brutalDown = streamObj.finalmask.quicParams.brutalDown;
+                }
+            }
 
             // Extract direct settings fields with aliases
             currentOutboundValues.host = settingsObj.host || settingsObj.address || settingsObj.server || currentOutboundValues.host || "";
             currentOutboundValues.port = settingsObj.port || settingsObj.server_port || settingsObj.port_hopping || settingsObj.hop || currentOutboundValues.port || 443;
             currentOutboundValues.portHopping = settingsObj.port_hopping || settingsObj.portHopping || settingsObj.hop || settingsObj.ports || currentOutboundValues.portHopping || "";
+            currentOutboundValues.hopInterval = settingsObj.hopInterval || settingsObj.hop_interval || currentOutboundValues.hopInterval || "";
+            currentOutboundValues.fastOpen = Boolean(settingsObj.fastOpen || settingsObj.fast_open || currentOutboundValues.fastOpen);
+            currentOutboundValues.lazy = Boolean(settingsObj.lazy || currentOutboundValues.lazy);
             currentOutboundValues.password = settingsObj.password || settingsObj.auth || settingsObj.auth_str || settingsObj.auth_password || currentOutboundValues.password || "";
             currentOutboundValues.uuid = settingsObj.uuid || settingsObj.id || currentOutboundValues.uuid || currentOutboundValues.password;
             currentOutboundValues.upMbps = settingsObj.upMbps || settingsObj.up_mbps || currentOutboundValues.upMbps || 100;
             currentOutboundValues.downMbps = settingsObj.downMbps || settingsObj.down_mbps || currentOutboundValues.downMbps || 100;
             currentOutboundValues.obfs = settingsObj.obfs_type || (settingsObj.obfs && typeof settingsObj.obfs === "object" ? settingsObj.obfs.type : settingsObj.obfs) || currentOutboundValues.obfs || "";
-            currentOutboundValues.obfsPassword = settingsObj.obfs_password || (settingsObj.obfs && settingsObj.obfs.salamander && settingsObj.obfs.salamander.password) || (settingsObj.obfs && settingsObj.obfs.password) || settingsObj.obfsPassword || "";
+            currentOutboundValues.obfsPassword = settingsObj.obfs_password || (settingsObj.obfs && settingsObj.obfs.salamander && settingsObj.obfs.salamander.password) || (settingsObj.obfs && settingsObj.obfs.gecko && settingsObj.obfs.gecko.password) || (settingsObj.obfs && settingsObj.obfs.password) || settingsObj.obfsPassword || "";
             currentOutboundValues.sni = settingsObj.sni || settingsObj.server_name || currentOutboundValues.sni || "";
             currentOutboundValues.pinnedPeerCertSha256 = settingsObj.pinnedPeerCertSha256 || settingsObj.pin_sha256 || currentOutboundValues.pinnedPeerCertSha256 || "";
             currentOutboundValues.allowInsecure = (settingsObj.allowInsecure === true || settingsObj.insecure === true || currentOutboundValues.allowInsecure === true);
@@ -149,6 +312,11 @@ export async function openOutboundModal(id = null) {
                     currentOutboundValues.uuid = vn.users[0].id || vn.users[0].uuid || currentOutboundValues.uuid;
                     currentOutboundValues.flow = vn.users[0].flow || currentOutboundValues.flow;
                     currentOutboundValues.encryption = vn.users[0].encryption || currentOutboundValues.encryption;
+                    if (vn.users[0].alterId !== undefined) currentOutboundValues.alterId = vn.users[0].alterId;
+                    if (vn.users[0].security) currentOutboundValues.vmessSecurity = vn.users[0].security;
+                    if (vn.users[0].packetEncoding) currentOutboundValues.packetEncoding = vn.users[0].packetEncoding;
+                    if (vn.users[0].globalPadding !== undefined) currentOutboundValues.globalPadding = Boolean(vn.users[0].globalPadding);
+                    if (vn.users[0].authenticatedLength !== undefined) currentOutboundValues.authenticatedLength = Boolean(vn.users[0].authenticatedLength);
                 }
             }
 
@@ -183,12 +351,34 @@ export async function openOutboundModal(id = null) {
                 currentOutboundValues.spiderX = streamObj.realitySettings.spiderX || currentOutboundValues.spiderX;
                 currentOutboundValues.fingerprint = streamObj.realitySettings.fingerprint || currentOutboundValues.fingerprint;
                 currentOutboundValues.sni = streamObj.realitySettings.serverName || currentOutboundValues.sni;
+                if (streamObj.realitySettings.mldsa65Verify) currentOutboundValues.mldsa65Verify = streamObj.realitySettings.mldsa65Verify;
             } else if (streamObj.tlsSettings) {
                 currentOutboundValues.security = "tls";
                 currentOutboundValues.sni = streamObj.tlsSettings.serverName || currentOutboundValues.sni;
                 currentOutboundValues.fingerprint = streamObj.tlsSettings.fingerprint || currentOutboundValues.fingerprint;
                 currentOutboundValues.allowInsecure = streamObj.tlsSettings.allowInsecure === true;
+                currentOutboundValues.disableSystemRoot = streamObj.tlsSettings.disableSystemRoot === true;
                 if (streamObj.tlsSettings.pinnedPeerCertSha256) currentOutboundValues.pinnedPeerCertSha256 = streamObj.tlsSettings.pinnedPeerCertSha256;
+                if (streamObj.tlsSettings.certificatePublicKeySha256) currentOutboundValues.certificatePublicKeySha256 = streamObj.tlsSettings.certificatePublicKeySha256;
+                if (streamObj.tlsSettings.disableSni !== undefined) currentOutboundValues.disableSni = Boolean(streamObj.tlsSettings.disableSni);
+                if (streamObj.tlsSettings.fragment !== undefined || streamObj.tlsSettings.tlsFragment !== undefined) {
+                    currentOutboundValues.tlsFragment = Boolean(streamObj.tlsSettings.fragment ?? streamObj.tlsSettings.tlsFragment);
+                }
+                if (streamObj.tlsSettings.recordFragment !== undefined || streamObj.tlsSettings.tlsRecordFragment !== undefined) {
+                    currentOutboundValues.tlsRecordFragment = Boolean(streamObj.tlsSettings.recordFragment ?? streamObj.tlsSettings.tlsRecordFragment);
+                }
+                if (streamObj.tlsSettings.fragmentFallbackDelay || streamObj.tlsSettings.tlsFragmentFallbackDelay) {
+                    currentOutboundValues.tlsFragmentFallbackDelay = streamObj.tlsSettings.fragmentFallbackDelay || streamObj.tlsSettings.tlsFragmentFallbackDelay;
+                }
+                if (streamObj.tlsSettings.minVersion) currentOutboundValues.minVersion = streamObj.tlsSettings.minVersion;
+                if (streamObj.tlsSettings.maxVersion) currentOutboundValues.maxVersion = streamObj.tlsSettings.maxVersion;
+                if (streamObj.tlsSettings.clientCertificatePath) currentOutboundValues.clientCertificatePath = streamObj.tlsSettings.clientCertificatePath;
+                if (streamObj.tlsSettings.clientKeyPath) currentOutboundValues.clientKeyPath = streamObj.tlsSettings.clientKeyPath;
+                if (streamObj.tlsSettings.echConfigList) currentOutboundValues.echConfigList = streamObj.tlsSettings.echConfigList;
+                if (streamObj.tlsSettings.echQueryServerName) currentOutboundValues.echQueryServerName = streamObj.tlsSettings.echQueryServerName;
+                if (streamObj.tlsSettings.curves) {
+                    currentOutboundValues.curves = Array.isArray(streamObj.tlsSettings.curves) ? streamObj.tlsSettings.curves.join(",") : streamObj.tlsSettings.curves;
+                }
                 if (streamObj.tlsSettings.alpn) {
                     currentOutboundValues.alpn = Array.isArray(streamObj.tlsSettings.alpn) ? streamObj.tlsSettings.alpn.join(",") : streamObj.tlsSettings.alpn;
                 }
@@ -212,21 +402,30 @@ export async function openOutboundModal(id = null) {
             } else if (streamObj.wsSettings) {
                 currentOutboundValues.network = "ws";
                 currentOutboundValues.path = streamObj.wsSettings.path || currentOutboundValues.path;
+                if (streamObj.wsSettings.maxEarlyData !== undefined) currentOutboundValues.maxEarlyData = streamObj.wsSettings.maxEarlyData;
+                if (streamObj.wsSettings.earlyDataHeaderName) currentOutboundValues.earlyDataHeaderName = streamObj.wsSettings.earlyDataHeaderName;
                 if (streamObj.wsSettings.headers) {
+                    currentOutboundValues.headers = streamObj.wsSettings.headers;
                     currentOutboundValues.wsHost = streamObj.wsSettings.headers.Host || currentOutboundValues.wsHost;
                 }
             } else if (streamObj.httpupgradeSettings) {
                 currentOutboundValues.network = "httpupgrade";
                 currentOutboundValues.path = streamObj.httpupgradeSettings.path || currentOutboundValues.path;
                 currentOutboundValues.wsHost = streamObj.httpupgradeSettings.host || currentOutboundValues.wsHost;
+                if (streamObj.httpupgradeSettings.headers) currentOutboundValues.headers = streamObj.httpupgradeSettings.headers;
             } else if (streamObj.xhttpSettings) {
                 currentOutboundValues.network = "xhttp";
                 currentOutboundValues.path = streamObj.xhttpSettings.path || currentOutboundValues.path;
                 currentOutboundValues.wsHost = streamObj.xhttpSettings.host || currentOutboundValues.wsHost;
                 currentOutboundValues.xhttpMode = streamObj.xhttpSettings.mode || currentOutboundValues.xhttpMode || "auto";
+                if (streamObj.xhttpSettings.extra) currentOutboundValues.xhttpExtra = streamObj.xhttpSettings.extra;
             } else if (streamObj.httpSettings) {
                 currentOutboundValues.network = "h2";
                 currentOutboundValues.path = streamObj.httpSettings.path || currentOutboundValues.path;
+                if (streamObj.httpSettings.method) currentOutboundValues.method = streamObj.httpSettings.method;
+                if (streamObj.httpSettings.headers) currentOutboundValues.headers = streamObj.httpSettings.headers;
+                if (streamObj.httpSettings.idleTimeout) currentOutboundValues.idleTimeout = streamObj.httpSettings.idleTimeout;
+                if (streamObj.httpSettings.pingTimeout) currentOutboundValues.pingTimeout = streamObj.httpSettings.pingTimeout;
                 const h2Hosts = streamObj.httpSettings.host;
                 if (Array.isArray(h2Hosts) && h2Hosts[0]) {
                     currentOutboundValues.wsHost = h2Hosts[0];
@@ -234,7 +433,24 @@ export async function openOutboundModal(id = null) {
             } else if (streamObj.grpcSettings) {
                 currentOutboundValues.network = "grpc";
                 currentOutboundValues.serviceName = streamObj.grpcSettings.serviceName || currentOutboundValues.serviceName;
+                currentOutboundValues.authority = streamObj.grpcSettings.authority || currentOutboundValues.authority;
                 currentOutboundValues.multiMode = Boolean(streamObj.grpcSettings.multiMode);
+                if (streamObj.grpcSettings.idle_timeout) currentOutboundValues.grpcIdleTimeout = streamObj.grpcSettings.idle_timeout;
+                if (streamObj.grpcSettings.health_check_timeout) currentOutboundValues.grpcHealthCheckTimeout = streamObj.grpcSettings.health_check_timeout;
+                if (streamObj.grpcSettings.permit_without_stream !== undefined) currentOutboundValues.grpcPermitWithoutStream = Boolean(streamObj.grpcSettings.permit_without_stream);
+                if (streamObj.grpcSettings.initial_windows_size) currentOutboundValues.grpcInitialWindowsSize = streamObj.grpcSettings.initial_windows_size;
+            } else if (streamObj.kcpSettings) {
+                currentOutboundValues.network = "mkcp";
+                const ks = streamObj.kcpSettings;
+                if (ks.header && ks.header.type) currentOutboundValues.mkcpHeaderType = ks.header.type;
+                if (ks.seed) currentOutboundValues.seed = ks.seed;
+                if (ks.mtu) currentOutboundValues.mkcpMtu = ks.mtu;
+                if (ks.tti) currentOutboundValues.mkcpTti = ks.tti;
+                if (ks.uplinkCapacity) currentOutboundValues.mkcpUplinkCapacity = ks.uplinkCapacity;
+                if (ks.downlinkCapacity) currentOutboundValues.mkcpDownlinkCapacity = ks.downlinkCapacity;
+                if (ks.readBufferSize) currentOutboundValues.mkcpReadBufferSize = ks.readBufferSize;
+                if (ks.writeBufferSize) currentOutboundValues.mkcpWriteBufferSize = ks.writeBufferSize;
+                if (ks.congestion !== undefined) currentOutboundValues.mkcpCongestion = Boolean(ks.congestion);
             }
             if (settingsObj.congestionControl || settingsObj.congestion_control) {
                 currentOutboundValues.congestionControl = settingsObj.congestionControl || settingsObj.congestion_control;
@@ -248,6 +464,23 @@ export async function openOutboundModal(id = null) {
             if (settingsObj.shadowTlsVersion || settingsObj.version) {
                 currentOutboundValues.shadowTlsVersion = String(settingsObj.shadowTlsVersion || settingsObj.version);
             }
+            if (settingsObj.user && !currentOutboundValues.user) currentOutboundValues.user = settingsObj.user;
+            if (settingsObj.pass && !currentOutboundValues.pass) currentOutboundValues.pass = settingsObj.pass;
+            if (settingsObj.sockoptMark !== undefined) currentOutboundValues.sockoptMark = settingsObj.sockoptMark;
+            if (settingsObj.mark !== undefined && currentOutboundValues.sockoptMark === undefined) {
+                currentOutboundValues.sockoptMark = settingsObj.mark;
+            }
+            if (Array.isArray(settingsObj.peers) && settingsObj.peers.length > 0 && !currentOutboundValues.peerPublicKey) {
+                currentOutboundValues.peerPublicKey = settingsObj.peers[0].publicKey || "";
+                if (settingsObj.peers[0].endpoint) {
+                    const ep = String(settingsObj.peers[0].endpoint);
+                    const lastColon = ep.lastIndexOf(":");
+                    if (lastColon > 0 && !currentOutboundValues.host) {
+                        currentOutboundValues.host = ep.slice(0, lastColon).replace(/^\[|\]$/g, "");
+                        currentOutboundValues.port = parseInt(ep.slice(lastColon + 1), 10) || 51820;
+                    }
+                }
+            }
 
             if (protocolSelect) {
                 protocolSelect.value = proto;
@@ -260,6 +493,10 @@ export async function openOutboundModal(id = null) {
         }
     } else {
         // New Outbound Defaults
+        if (engineSelect) {
+            engineSelect.value = initialEngine;
+        }
+        populateProtocolSelect(engineSelect ? engineSelect.value : initialEngine);
         const activeProto = protocolSelect ? protocolSelect.value || "vless" : "vless";
         currentOutboundValues = {
             remark: "VLESS Reality",
@@ -279,39 +516,21 @@ export async function openOutboundModal(id = null) {
         }
     }
 
-    function syncDefaultsForProtocol(cap, resetSelectsToAllowed = false) {
-        if (!cap || !Array.isArray(cap.tabDefinitions)) return;
-        for (const tab of cap.tabDefinitions) {
-            for (const group of (tab.groups || [])) {
-                for (const field of (group.fields || [])) {
-                    if (!field.targetField) continue;
-                    const cur = currentOutboundValues[field.targetField];
-                    if (field.type === "select" && Array.isArray(field.options) && field.options.length > 0) {
-                        const allowed = field.options.map(o => String(o.value ?? ""));
-                        if (cur === undefined || (resetSelectsToAllowed && !allowed.includes(String(cur)))) {
-                            currentOutboundValues[field.targetField] = field.default !== undefined ? field.default : (field.options[0].value ?? "");
-                        }
-                    } else if (cur === undefined && field.default !== undefined) {
-                        currentOutboundValues[field.targetField] = field.default;
-                    }
-                }
-            }
-        }
-    }
-
-    // 3. Render Form via Dynamic Schema Engine
     function renderCurrentProtocolForm(resetInvalidSelects = false) {
         const proto = protocolSelect ? protocolSelect.value : (currentOutboundValues.protocol || "vless");
-        const activeEngine = engineSelect ? (engineSelect.value || "") : "";
+        const activeEngine = (engineSelect && engineSelect.value) ? engineSelect.value : pickConcreteEngine(proto, outboundProtocols[proto], enginesList);
+        if (engineSelect && engineSelect.value !== activeEngine) {
+            engineSelect.value = activeEngine;
+        }
         const cap = outboundProtocols[proto] || outboundProtocols["vless"] || { tabDefinitions: [] };
-        syncDefaultsForProtocol(cap, resetInvalidSelects);
+        syncDefaultsForProtocol(cap, currentOutboundValues, resetInvalidSelects);
         
-        const tabsContainer = document.getElementById("outbound-modal-tabs");
-        const schemaContainer = document.getElementById("outbound-schema-container");
+        const tabsContainer = ui.el("outboundModal.tabsContainer");
+        const schemaContainer = ui.el("outboundModal.schemaContainer");
 
         renderDynamicOutboundForm(schemaContainer, tabsContainer, cap.tabDefinitions || [], currentOutboundValues, (updatedValues) => {
             currentOutboundValues = updatedValues;
-        }, activeEngine);
+        }, activeEngine, cachedOutboundsList);
 
         // Populate fallback routes dropdown options dynamically
         populateFallbackDropdown(currentOutboundValues);
@@ -319,7 +538,10 @@ export async function openOutboundModal(id = null) {
 
     if (engineSelect) {
         engineSelect.onchange = () => {
-            populateProtocolSelect(engineSelect.value || "");
+            populateProtocolSelect(engineSelect.value || "xray-core");
+            if (protocolSelect && protocolSelect.value) {
+                currentOutboundValues.protocol = protocolSelect.value;
+            }
             renderCurrentProtocolForm(true);
             enhanceAllSelects(modal);
         };
@@ -328,18 +550,87 @@ export async function openOutboundModal(id = null) {
     if (protocolSelect) {
         protocolSelect.onchange = () => {
             currentOutboundValues.protocol = protocolSelect.value;
+            const cap = outboundProtocols[protocolSelect.value];
+            if (engineSelect && cap && !isSupportedByEngine(cap.supportedEngines, engineSelect.value)) {
+                engineSelect.value = pickConcreteEngine(protocolSelect.value, cap, enginesList);
+                populateProtocolSelect(engineSelect.value);
+                protocolSelect.value = currentOutboundValues.protocol;
+            }
             renderCurrentProtocolForm(true);
+            enhanceAllSelects(modal);
         };
     }
 
+    await ensureOutboundsList();
     renderCurrentProtocolForm(false);
     enhanceAllSelects(modal);
 
-    modal.classList.add("active");
+    ui.openModal("outboundModal.root");
+}
+
+async function ensureOutboundsList() {
+    if (Array.isArray(outboundsCache) && outboundsCache.length > 0) {
+        cachedOutboundsList = outboundsCache;
+        return cachedOutboundsList;
+    }
+    if (cachedOutboundsList.length > 0) return cachedOutboundsList;
+    try {
+        const listRes = await apiFetch("/api/routing/outbounds");
+        if (listRes && listRes.success && Array.isArray(listRes.obj)) {
+            cachedOutboundsList = listRes.obj;
+        }
+    } catch (_e) {}
+    return cachedOutboundsList;
+}
+
+export async function applyImportedOutboundToModal(parsed) {
+    const schema = await fetchOutboundSchema();
+    const outboundProtocols = (schema && schema.outboundProtocols) ? schema.outboundProtocols : {};
+    const enginesList = (schema && Array.isArray(schema.engines)) ? schema.engines : [];
+    const proto = String((parsed && parsed.protocol) || "vless").toLowerCase();
+    const cap = outboundProtocols[proto] || outboundProtocols["vless"] || { tabDefinitions: [] };
+
+    const activeEngine = chooseEngineForImportedLink(parsed, cap, enginesList);
+    currentOutboundValues = { ...parsed, protocol: proto };
+    syncDefaultsForProtocol(cap, currentOutboundValues, false);
+
+    const engineSelect = ui.el("outboundModal.engine");
+    const protocolSelect = ui.el("outboundModal.protocol");
+    if (engineSelect) {
+        engineSelect.value = activeEngine;
+    }
+    populateProtocolOptions(protocolSelect, outboundProtocols, activeEngine, proto);
+    if (protocolSelect) {
+        protocolSelect.disabled = false;
+        protocolSelect.value = proto;
+    }
+
+    const tabsContainer = ui.el("outboundModal.tabsContainer");
+    const schemaContainer = ui.el("outboundModal.schemaContainer");
+    const obsList = await ensureOutboundsList();
+
+    renderDynamicOutboundForm(
+        schemaContainer,
+        tabsContainer,
+        cap.tabDefinitions || [],
+        currentOutboundValues,
+        (updated) => {
+            currentOutboundValues = { ...currentOutboundValues, ...updated };
+        },
+        activeEngine,
+        obsList
+    );
+
+    const obModalEl = ui.el("outboundModal.root");
+    if (obModalEl) {
+        enhanceAllSelects(obModalEl);
+    }
+    await populateFallbackDropdown(currentOutboundValues);
+    return { activeEngine, protocol: proto };
 }
 
 export async function populateFallbackDropdown(customOutboundValues = null) {
-    const fallbackSelect = document.getElementById("fallback_outbound") || document.getElementById("ob-fallback-outbound");
+    const fallbackSelect = ui.el("outboundModal.fallbackOutbound");
     if (!fallbackSelect) return;
 
     const values = customOutboundValues || currentOutboundValues || {};
@@ -347,7 +638,7 @@ export async function populateFallbackDropdown(customOutboundValues = null) {
     const allObs = (listRes && listRes.success) ? listRes.obj : outboundsCache;
     const currentTag = values.tag;
     
-    fallbackSelect.innerHTML = `<option value="">${t("routing_opt_no_fallback", "Без резервного маршрута")}</option>`;
+    fallbackSelect.innerHTML = `<option value="">${tHtml("routing_opt_no_fallback", "Без резервного маршрута")}</option>`;
     (allObs || []).forEach(o => {
         if (o.tag && o.tag !== "api" && o.tag !== currentTag) {
             const opt = document.createElement("option");
@@ -366,11 +657,7 @@ export function getCurrentOutboundValues() {
     return currentOutboundValues;
 }
 
-export function setCurrentOutboundValues(newValues) {
-    currentOutboundValues = { ...currentOutboundValues, ...newValues };
-}
-
-export function updateBackupBadges() {
-    // Backward compatibility helper
+export function setCurrentOutboundValues(newValues, { replace = false } = {}) {
+    currentOutboundValues = replace ? { ...newValues } : { ...currentOutboundValues, ...newValues };
 }
 

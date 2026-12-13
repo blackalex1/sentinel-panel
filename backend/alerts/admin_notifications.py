@@ -3,6 +3,7 @@ import logging
 import httpx
 from backend.database import get_setting
 from backend.alerts.geoip import get_geoip_info
+from backend.infra.i18n import t, get_lang
 
 async def async_send_telegram_alert(username: str, action: str, target: str, details: str):
     """Formats and sends a Telegram alert to admins."""
@@ -17,32 +18,37 @@ async def async_send_telegram_alert(username: str, action: str, target: str, det
     if not admin_ids:
         return
 
+    lang = get_lang()
     text = ""
     reply_markup = None
     if action in ("login_success", "login_telegram_success"):
         geoip = await get_geoip_info(target)
         emoji = "🟢" if action == "login_success" else "🔵"
-        auth_type = "Пароль" if action == "login_success" else "Telegram WebApp"
+        auth_type = (
+            t("tg_auth_method_password", lang=lang, category="backend")
+            if action == "login_success"
+            else t("tg_auth_method_webapp", lang=lang, category="backend")
+        )
         text = (
-            f"{emoji} <b>Успешный вход в панель!</b>\n\n"
-            f"👤 Пользователь: <code>{username}</code>\n"
-            f"🌐 IP: <code>{target}</code>\n"
-            f"🗺️ Гео: <b>{geoip}</b>\n"
-            f"🔑 Метод: <i>{auth_type}</i>"
+            f"{t('tg_login_success_title', lang=lang, category='backend', emoji=emoji)}\n\n"
+            f"{t('tg_label_user', lang=lang, category='backend', username=username)}\n"
+            f"{t('tg_label_ip', lang=lang, category='backend', target=target)}\n"
+            f"{t('tg_label_geo', lang=lang, category='backend', geoip=geoip)}\n"
+            f"{t('tg_label_method', lang=lang, category='backend', auth_type=auth_type)}"
         )
         reply_markup = {
             "inline_keyboard": [
                 [
-                    {"text": "❌ Сбросить сессию", "callback_data": f"panel_term_sess:{username}:{target}"},
-                    {"text": "🔑 Сбросить пароль", "callback_data": f"panel_reset_pwd:{username}"}
+                    {"text": t("tg_btn_terminate_session", lang=lang, category="backend"), "callback_data": f"panel_term_sess:{username}:{target}"},
+                    {"text": t("tg_btn_reset_password", lang=lang, category="backend"), "callback_data": f"panel_reset_pwd:{username}"}
                 ]
             ]
         }
     elif action == "login_rate_limited":
         text = (
-            f"⚠️ <b>Внимание: Обнаружен Brute-force!</b>\n\n"
-            f"🔴 IP <code>{target}</code> временно заблокирован из-за превынения лимита попыток входа.\n"
-            f"ℹ️ Детали: <i>{details}</i>"
+            f"{t('tg_bruteforce_title', lang=lang, category='backend')}\n\n"
+            f"{t('tg_bruteforce_body', lang=lang, category='backend', target=target)}\n"
+            f"{t('tg_label_details', lang=lang, category='backend', details=details)}"
         )
         
     if not text:
@@ -61,7 +67,7 @@ async def async_send_telegram_alert(username: str, action: str, target: str, det
                     payload["reply_markup"] = reply_markup
                 await client.post(url, json=payload)
             except Exception as e:
-                logging.error(f"[Telegram Alert] Не удалось отправить сообщение администратору {admin_id}: {e}")
+                logging.error(t("tg_alert_send_error", lang=lang, category="backend", admin_id=admin_id, error=e))
 
 def trigger_telegram_alert(username: str, action: str, target: str = None, details: str = None):
     """Starts the Telegram alert sending process in a background task."""
@@ -107,16 +113,17 @@ async def _send_alert_to_all_admins(text: str):
                 }
                 await client.post(url, json=payload)
             except Exception as e:
-                logging.error(f"[Telegram Alert] Не удалось отправить сообщение администратору {admin_id}: {e}")
+                logging.error(t("tg_alert_send_error", lang=get_lang(), category="backend", admin_id=admin_id, error=e))
 
 def trigger_investigation_result_alert(culprit: str, tunnel: str, node_id: str, details: str):
     """Telegram alert: edge node completed investigation."""
+    lang = get_lang()
     text = (
-        f"`✅` <b>[IPS: Расследование от Edge-ноды завершено]</b>\n\n"
-        f"🔍 Нода: <code>{node_id}</code>\n"
-        f"👤 Нарушитель заблокирован глобально: <code>{culprit}</code>\n"
-        f"🔓 Инбаунд/туннель разблокирован: <code>{tunnel}</code>\n"
-        f"📋 Детали: <i>{details}</i>"
+        f"{t('tg_ips_resolved_title', lang=lang, category='backend')}\n\n"
+        f"{t('tg_ips_node', lang=lang, category='backend', node_id=node_id)}\n"
+        f"{t('tg_ips_culprit_blocked', lang=lang, category='backend', culprit=culprit)}\n"
+        f"{t('tg_ips_tunnel_unblocked', lang=lang, category='backend', tunnel=tunnel)}\n"
+        f"{t('tg_ips_details', lang=lang, category='backend', details=details)}"
     )
     try:
         loop = asyncio.get_running_loop()
@@ -126,12 +133,13 @@ def trigger_investigation_result_alert(culprit: str, tunnel: str, node_id: str, 
 
 def trigger_investigation_failed_alert(tunnel: str, node_id: str, details: str):
     """Telegram alert: edge node investigation failed."""
+    lang = get_lang()
     text = (
-        f"⚠️ <b>[IPS: Расследование не удалось (Edge-нода)]</b>\n\n"
-        f"🔍 Нода: <code>{node_id}</code>\n"
-        f"🚨 Инбаунд оставлен в бане: <code>{tunnel}</code>\n"
-        f"📋 Детали: <i>{details}</i>\n\n"
-        f"👇 <b>Разблокируйте инбаунд вручную</b>, когда проведёте расследование самостоятельно."
+        f"{t('tg_ips_failed_title', lang=lang, category='backend')}\n\n"
+        f"{t('tg_ips_node', lang=lang, category='backend', node_id=node_id)}\n"
+        f"{t('tg_ips_tunnel_banned', lang=lang, category='backend', tunnel=tunnel)}\n"
+        f"{t('tg_ips_details', lang=lang, category='backend', details=details)}\n\n"
+        f"{t('tg_ips_manual_unban_hint', lang=lang, category='backend')}"
     )
     try:
         loop = asyncio.get_running_loop()
@@ -161,19 +169,21 @@ async def async_send_ip_rejected_alert(email: str, client_ip: str, allowed_ips: 
         return
     REJECTED_ALERT_CACHE[cache_key] = now_ts
 
+    lang = get_lang()
     geoip = await get_geoip_info(client_ip)
+    whitelist_val = allowed_ips or t("tg_whitelist_not_set", lang=lang, category="backend")
     text = (
-        f"⚠️ <b>[Hysteria 2: Отклонено подключение по IP]</b>\n\n"
-        f"👤 Клиент: <code>{email}</code>\n"
-        f"🔴 Отклоненный IP: <code>{client_ip}</code>\n"
-        f"🗺️ Гео: <b>{geoip}</b>\n"
-        f"🟢 Вайтлист клиента: <code>{allowed_ips or 'Не задан'}</code>\n\n"
-        f"👇 <b>Одобрить этот IP для пользователя {email}?</b>"
+        f"{t('tg_hysteria_ip_rejected_title', lang=lang, category='backend')}\n\n"
+        f"{t('tg_hysteria_client_label', lang=lang, category='backend', email=email)}\n"
+        f"{t('tg_hysteria_rejected_ip', lang=lang, category='backend', client_ip=client_ip)}\n"
+        f"{t('tg_label_geo', lang=lang, category='backend', geoip=geoip)}\n"
+        f"{t('tg_hysteria_whitelist', lang=lang, category='backend', whitelist=whitelist_val)}\n\n"
+        f"{t('tg_approve_ip_prompt', lang=lang, category='backend', email=email)}"
     )
     reply_markup = {
         "inline_keyboard": [
             [
-                {"text": f"✅ Разрешить IP ({client_ip})", "callback_data": f"tg_allow_ip:{email}:{client_ip}"}
+                {"text": t("tg_btn_allow_ip", lang=lang, category="backend", client_ip=client_ip), "callback_data": f"tg_allow_ip:{email}:{client_ip}"}
             ]
         ]
     }

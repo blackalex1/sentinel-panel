@@ -23,7 +23,7 @@ except ImportError:
         TELEGRAM_ADMIN_IDS = os.getenv("TELEGRAM_ADMIN_IDS", "")
     settings = MockSettings()
 
-from backend.infra.i18n import t
+from backend.infra.i18n import t, get_lang
 
 # Настройка логирования
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -80,11 +80,11 @@ except Exception:
     bot_enabled = True
 
 if not bot_token:
-    logging.warning("TELEGRAM_BOT_TOKEN не задан ни в БД, ни в .env. Бот не запустится.")
+    logging.warning(t("token_missing_log", get_lang(), "bot"))
     bot = None
     dp = None
 elif not bot_enabled:
-    logging.warning("Встроенный Telegram-бот отключен в настройках. Бот не запустится.")
+    logging.warning(t("bot_disabled_log", get_lang(), "bot"))
     bot = None
     dp = None
 else:
@@ -93,6 +93,19 @@ else:
 
 # Обработчики
 if dp:
+    def _get_panel_base_url(public_ip: str) -> str:
+        port = settings.PANEL_PORT
+        from backend.database import get_setting
+        from backend.ssl.utils import SSL_CERT_PATH, SSL_KEY_PATH
+
+        ssl_domain = get_setting("ssl_domain", "")
+        has_ssl = SSL_CERT_PATH.exists() and SSL_KEY_PATH.exists()
+        host = ssl_domain if ssl_domain else public_ip
+        scheme = "https" if (ssl_domain or has_ssl or port == 443) else "http"
+        if (port == 443 and scheme == "https") or (port == 80 and scheme == "http"):
+            return f"{scheme}://{host}"
+        return f"{scheme}://{host}:{port}"
+
     @dp.message(CommandStart())
     @dp.message(Command("panel"))
     async def cmd_start(message: Message):
@@ -105,22 +118,8 @@ if dp:
             return
             
         public_ip = await get_public_ip()
-        port = settings.PANEL_PORT
         secret_path = settings.PANEL_SECRET_PATH
-        
-        from backend.database import get_setting
-        from backend.ssl.utils import SSL_CERT_PATH, SSL_KEY_PATH
-        
-        ssl_domain = get_setting("ssl_domain", "")
-        has_ssl = SSL_CERT_PATH.exists() and SSL_KEY_PATH.exists()
-        
-        host = ssl_domain if ssl_domain else public_ip
-        scheme = "https" if (ssl_domain or has_ssl or port == 443) else "http"
-        
-        if (port == 443 and scheme == "https") or (port == 80 and scheme == "http"):
-            webapp_url = f"{scheme}://{host}/{secret_path}/"
-        else:
-            webapp_url = f"{scheme}://{host}:{port}/{secret_path}/"
+        webapp_url = f"{_get_panel_base_url(public_ip)}/{secret_path}/"
             
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [
@@ -259,31 +258,33 @@ if dp:
                 return
                 
             public_ip = await get_public_ip()
-            port = settings.PANEL_PORT
-            base_url = f"http://{public_ip}:{port}"
+            base_url = _get_panel_base_url(public_ip)
             
             for ib, c in found_clients:
                 up_gb = c["up"] / (1024**3)
                 down_gb = c["down"] / (1024**3)
                 total_gb = c["total"] / (1024**3) if c["total"] > 0 else t("unlimited", lang, "bot")
-                total_gb_str = f"{total_gb:.2f} GB" if isinstance(total_gb, float) else total_gb
+                total_gb_str = f"{total_gb:.2f} GB" if isinstance(total_gb, float) else html.escape(str(total_gb))
                 
                 if c["enable"] == 1:
-                    status_str = f"🟢 {t('active', lang, 'bot')}"
+                    status_str = f"🟢 {html.escape(str(t('active', lang, 'bot')))}"
                 else:
-                    reason = c['block_reason'] or t('limits_exceeded', lang, 'bot')
-                    status_str = f"🔴 {t('blocked', lang, 'bot')} ({reason})"
+                    reason = html.escape(str(c['block_reason'] or t('limits_exceeded', lang, 'bot')))
+                    status_str = f"🔴 {html.escape(str(t('blocked', lang, 'bot')))} ({reason})"
                 
-                exp_str = t("never_expires", lang, "bot")
+                exp_str = html.escape(str(t("never_expires", lang, "bot")))
                 if c["expiry_time"] > 0:
                     dt = datetime.datetime.fromtimestamp(c["expiry_time"] / 1000)
                     exp_str = dt.strftime("%Y-%m-%d %H:%M:%S")
                     
+                safe_remark = html.escape(str(ib.get("remark", "")))
+                safe_proto = html.escape(str(ib.get("protocol", "")).upper())
+                safe_port = html.escape(str(ib.get("port", "")))
                 msg = (
-                    f"🔑 <b>{t('sub_title', lang, 'bot', email=html.escape(c['email']))}</b>\n"
+                    f"🔑 <b>{html.escape(str(t('sub_title', lang, 'bot', email=c['email'])))}</b>\n"
                     f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                    f"📌 {t('sub_inbound', lang, 'bot')}: <b>{ib['remark']} (:{ib['port']})</b>\n"
-                    f"📡 {t('sub_proto', lang, 'bot')}: <b>{ib['protocol'].upper()}</b>\n"
+                    f"📌 {t('sub_inbound', lang, 'bot')}: <b>{safe_remark} (:{safe_port})</b>\n"
+                    f"📡 {t('sub_proto', lang, 'bot')}: <b>{safe_proto}</b>\n"
                     f"🚦 {t('sub_downloaded', lang, 'bot')}: <b>{down_gb:.3f} GB</b>\n"
                     f"📤 {t('sub_uploaded', lang, 'bot')}: <b>{up_gb:.3f} GB</b>\n"
                     f"💾 {t('sub_limit', lang, 'bot')}: <b>{total_gb_str}</b>\n"
@@ -307,7 +308,7 @@ if dp:
                         qr_bytes = generate_qr_code_png(link)
                         photo_file = BufferedInputFile(qr_bytes, filename=f"qr_{idx}.png")
                         proto_name = link.split("://")[0].upper() if "://" in link else "VPN"
-                        caption = f"QR-код {proto_name} ({idx+1})"
+                        caption = t("qr_caption", lang, "bot", proto=proto_name, index=idx + 1)
                         media_group.append(InputMediaPhoto(media=photo_file, caption=caption))
                     except Exception as qr_err:
                         logging.error(f"Error generating QR code in mini_bot: {qr_err}")
@@ -461,7 +462,7 @@ if dp:
             
         args = message.text.split(maxsplit=1)
         period = "today"
-        if len(args) > 1 and args[1].strip().lower() in ["month", "месяц"]:
+        if len(args) > 1 and args[1].strip().lower() in ["month", t("top_arg_month", lang, "bot").lower()]:
             period = "month"
             
         try:
@@ -499,22 +500,22 @@ if dp:
             result.sort(key=lambda x: x["total"], reverse=True)
             top_list = result[:10]
             
-            title = "🏆 <b>Топ потребителей трафика (Сегодня)</b>" if period == "today" else "🏆 <b>Топ потребителей трафика (За месяц)</b>"
+            title = t("top_title_today", lang, "bot") if period == "today" else t("top_title_month", lang, "bot")
             msg = f"{title}\n"
             msg += "━━━━━━━━━━━━━━━━━━━━━━━━\n"
             
             if not top_list:
-                msg += "Нет данных по активности пользователей за этот период."
+                msg += t("top_no_data", lang, "bot")
             else:
                 for idx, item in enumerate(top_list, 1):
                     gb = item["total"] / (1024**3)
                     msg += f"{idx}. 👤 <code>{html.escape(item['email'])}</code>: <b>{gb:.3f} GB</b>\n"
             
-            msg += "\n<i>Для переключения используйте: <code>/top today</code> или <code>/top month</code></i>"
+            msg += t("top_switch_hint", lang, "bot")
             await message.reply(msg, parse_mode="HTML")
         except Exception as e:
             logging.error(f"Error getting top traffic: {e}")
-            await message.reply(f"❌ Ошибка при получении статистики: {e}")
+            await message.reply(t("top_stats_error", lang, "bot", error=e))
 
     @dp.message(Command("audit", "logs"))
     async def cmd_audit(message: Message):
@@ -533,10 +534,10 @@ if dp:
                 logs = session.query(AuditLog).order_by(AuditLog.timestamp.desc()).limit(10).all()
                 
             if not logs:
-                await message.reply("📁 Лог аудита пуст.")
+                await message.reply(t("audit_empty", lang, "bot"))
                 return
                 
-            msg = "📋 <b>Последние действия в панели:</b>\n"
+            msg = t("audit_title", lang, "bot")
             msg += "━━━━━━━━━━━━━━━━━━━━━━━━\n"
             
             for log in logs:
@@ -562,7 +563,7 @@ if dp:
             
         args = message.text.split(maxsplit=2)
         if len(args) < 2:
-            await message.reply("<b>Использование:</b> <code>/allow_ip &lt;email&gt; &lt;ip&gt;</code>\nПример: <code>/allow_ip client_demo 198.51.100.1</code>\nДля сброса: <code>/allow_ip client_demo clear</code>", parse_mode="HTML")
+            await message.reply(t("allow_ip_usage", lang, "bot"), parse_mode="HTML")
             return
             
         email = args[1].strip()
@@ -576,13 +577,13 @@ if dp:
             with db_session() as session:
                 clients = session.query(ClientStats).filter_by(email=email).all()
                 if not clients:
-                    await message.reply(f"❌ Клиент <code>{email}</code> не найден.", parse_mode="HTML")
+                    await message.reply(t("client_not_found_html", lang, "bot", email=email), parse_mode="HTML")
                     return
                     
                 if ip_arg.lower() in ("clear", "reset", "all", "0", ""):
                     for c in clients:
                         c.allowed_ips = ""
-                    new_allowed = "любые (очищено)"
+                    new_allowed = t("allow_ip_any_cleared", lang, "bot")
                 else:
                     for c in clients:
                         cur = [x.strip() for x in (c.allowed_ips or "").split(",") if x.strip()]
@@ -592,10 +593,10 @@ if dp:
                     new_allowed = clients[0].allowed_ips
 
             log_action("bot", "allow_ip", target=email, details=f"Set allowed_ips to {new_allowed} via telegram bot command")
-            await message.reply(f"✅ <b>Обновлен список разрешенных IP для <code>{email}</code>:</b>\n<code>{new_allowed}</code>", parse_mode="HTML")
+            await message.reply(t("allow_ip_updated", lang, "bot", email=email, allowed=new_allowed), parse_mode="HTML")
         except Exception as e:
             logging.error(f"Error executing allow_ip command: {e}")
-            await message.reply(f"❌ Ошибка: {e}")
+            await message.reply(t("error_prefix_reply", lang, "bot", error=e))
 
     @dp.callback_query(F.data.startswith("tg_allow_ip:"))
     async def cb_tg_allow_ip(callback: CallbackQuery):
@@ -607,7 +608,7 @@ if dp:
 
         parts = callback.data.split(":", 2)
         if len(parts) < 3:
-            await callback.answer("Ошибка формата", show_alert=True)
+            await callback.answer(t("error_format", lang, "bot"), show_alert=True)
             return
         email = parts[1]
         ip = parts[2]
@@ -621,7 +622,7 @@ if dp:
             with db_session() as session:
                 clients = session.query(ClientStats).filter_by(email=email).all()
                 if not clients:
-                    await callback.answer("Клиент не найден", show_alert=True)
+                    await callback.answer(t("client_not_found_alert", lang, "bot"), show_alert=True)
                     return
 
                 for c in clients:
@@ -632,11 +633,11 @@ if dp:
                     new_allowed = c.allowed_ips
 
             log_action("bot", "allow_ip", target=email, details=f"Allowed IP {ip} via security alert callback button")
-            await callback.message.edit_text(callback.message.html_text + f"\n\n✅ <b>IP {ip} добавлен в список разрешенных для клиента <code>{email}</code>.</b>\nТекущий список: <code>{new_allowed}</code>", parse_mode="HTML")
-            await callback.answer(f"IP {ip} одобрен!", show_alert=False)
+            await callback.message.edit_text(callback.message.html_text + t("cb_ip_added", lang, "bot", ip=ip, email=email, allowed=new_allowed), parse_mode="HTML")
+            await callback.answer(t("cb_ip_approved_toast", lang, "bot", ip=ip), show_alert=False)
         except Exception as e:
             logging.error(f"Error approving IP via callback: {e}")
-            await callback.answer(f"Ошибка: {e}", show_alert=True)
+            await callback.answer(t("error_alert_text", lang, "bot", error=e), show_alert=True)
 
     @dp.callback_query(F.data.startswith("tg_block_client:"))
     async def cb_tg_block_client(callback: CallbackQuery):
@@ -648,7 +649,7 @@ if dp:
 
         parts = callback.data.split(":", 1)
         if len(parts) < 2:
-            await callback.answer("Ошибка формата", show_alert=True)
+            await callback.answer(t("error_format", lang, "bot"), show_alert=True)
             return
         email = parts[1]
 
@@ -662,12 +663,12 @@ if dp:
             with db_session() as session:
                 clients = session.query(ClientStats).filter_by(email=email).all()
                 if not clients:
-                    await callback.answer("Клиент не найден", show_alert=True)
+                    await callback.answer(t("client_not_found_alert", lang, "bot"), show_alert=True)
                     return
 
                 for c in clients:
                     c.enable = 0
-                    c.block_reason = "Заблокирован через Telegram бота (security alert)"
+                    c.block_reason = t("client_blocked_reason_tg_alert", lang, "bot")
                     ib_id = c.inbound_id
                     try:
                         kick_client_hysteria_api(ib_id, email)
@@ -679,11 +680,11 @@ if dp:
                         pass
 
             log_action("bot", "block_client", target=email, details="Blocked client via telegram security alert callback")
-            await callback.message.edit_text(callback.message.html_text + f"\n\n🔴 <b>Клиент <code>{email}</code> полностью заблокирован.</b>", parse_mode="HTML")
-            await callback.answer("Клиент заблокирован", show_alert=False)
+            await callback.message.edit_text(callback.message.html_text + t("cb_client_blocked_msg", lang, "bot", email=email), parse_mode="HTML")
+            await callback.answer(t("cb_client_blocked_toast", lang, "bot"), show_alert=False)
         except Exception as e:
             logging.error(f"Error blocking client via callback: {e}")
-            await callback.answer(f"Ошибка: {e}", show_alert=True)
+            await callback.answer(t("error_alert_text", lang, "bot", error=e), show_alert=True)
 
     @dp.callback_query(F.data.startswith("tg_2fa_approve:"))
     async def cb_tg_2fa_approve(callback: CallbackQuery):
@@ -703,14 +704,14 @@ if dp:
                     if resp.status == 200:
                         res = await resp.json()
                         if res.get("success"):
-                            await callback.message.edit_text(f"✅ <b>Вход разрешен.</b>", parse_mode="HTML")
+                            await callback.message.edit_text(t("cb_2fa_login_approved", lang, "bot"), parse_mode="HTML")
                         else:
-                            await callback.answer(f"❌ Ошибка: {res.get('msg')}", show_alert=True)
+                            await callback.answer(t("error_prefix_reply", lang, "bot", error=res.get("msg")), show_alert=True)
                     else:
-                        await callback.answer(f"❌ Ошибка HTTP {resp.status}", show_alert=True)
+                        await callback.answer(t("cb_http_error", lang, "bot", status=resp.status), show_alert=True)
         except Exception as e:
             logging.error(f"Error approving tg 2fa: {e}")
-            await callback.answer(f"❌ Ошибка соединения: {e}", show_alert=True)
+            await callback.answer(t("cb_conn_error", lang, "bot", error=e), show_alert=True)
 
     @dp.callback_query(F.data.startswith("tg_2fa_block:"))
     async def cb_tg_2fa_block(callback: CallbackQuery):
@@ -732,14 +733,14 @@ if dp:
                     if resp.status == 200:
                         res = await resp.json()
                         if res.get("success"):
-                            await callback.message.edit_text("🛑 <b>IP-адрес заблокирован.</b>", parse_mode="HTML")
+                            await callback.message.edit_text(t("cb_2fa_ip_blocked", lang, "bot"), parse_mode="HTML")
                         else:
-                            await callback.answer(f"❌ Ошибка: {res.get('msg')}", show_alert=True)
+                            await callback.answer(t("error_prefix_reply", lang, "bot", error=res.get("msg")), show_alert=True)
                     else:
-                        await callback.answer(f"❌ Ошибка HTTP {resp.status}", show_alert=True)
+                        await callback.answer(t("cb_http_error", lang, "bot", status=resp.status), show_alert=True)
         except Exception as e:
             logging.error(f"Error blocking ip tg 2fa: {e}")
-            await callback.answer(f"❌ Ошибка соединения: {e}", show_alert=True)
+            await callback.answer(t("cb_conn_error", lang, "bot", error=e), show_alert=True)
 
     @dp.callback_query(F.data.startswith("panel_term_sess:"))
     async def cb_panel_term_sess(callback: CallbackQuery):
@@ -751,7 +752,7 @@ if dp:
 
         parts = callback.data.split(":", 2)
         if len(parts) < 3:
-            await callback.answer("Ошибка формата данных", show_alert=True)
+            await callback.answer(t("cb_invalid_data_format", lang, "bot"), show_alert=True)
             return
         username = parts[1]
         ip = parts[2]
@@ -772,13 +773,13 @@ if dp:
             
             if terminated > 0:
                 log_action("bot", "terminate_session", target=username, details=f"Terminated {terminated} sessions for IP {ip}")
-                await callback.message.edit_text(callback.message.html_text + f"\n\n❌ <b>Сессии пользователя {username} с IP {ip} успешно сброшены ({terminated} сесс.).</b>", parse_mode="HTML")
-                await callback.answer("Сессии успешно сброшены", show_alert=False)
+                await callback.message.edit_text(callback.message.html_text + t("cb_sessions_terminated_msg", lang, "bot", username=username, ip=ip, count=terminated), parse_mode="HTML")
+                await callback.answer(t("cb_sessions_terminated_toast", lang, "bot"), show_alert=False)
             else:
-                await callback.answer("Активные сессии не найдены", show_alert=True)
+                await callback.answer(t("cb_active_sessions_not_found", lang, "bot"), show_alert=True)
         except Exception as e:
             logging.error(f"Error terminating session via bot: {e}")
-            await callback.answer(f"Ошибка: {e}", show_alert=True)
+            await callback.answer(t("error_alert_text", lang, "bot", error=e), show_alert=True)
 
     @dp.callback_query(F.data.startswith("panel_reset_pwd:"))
     async def cb_panel_reset_pwd(callback: CallbackQuery):
@@ -790,7 +791,7 @@ if dp:
 
         parts = callback.data.split(":", 1)
         if len(parts) < 2:
-            await callback.answer("Ошибка формата данных", show_alert=True)
+            await callback.answer(t("cb_invalid_data_format", lang, "bot"), show_alert=True)
             return
         username = parts[1]
 
@@ -806,18 +807,18 @@ if dp:
             success = update_admin_password(username, new_pwd)
             if success:
                 log_action("bot", "change_password", target=username, details="Admin password reset via telegram bot callback")
-                await callback.message.edit_text(callback.message.html_text + f"\n\n🔑 <b>Пароль пользователя {username} успешно изменен!</b>\nНовый пароль: <tg-spoiler><code>{new_pwd}</code></tg-spoiler>", parse_mode="HTML")
-                await callback.answer("Пароль успешно изменен", show_alert=False)
+                await callback.message.edit_text(callback.message.html_text + t("cb_pwd_reset_msg", lang, "bot", username=username, password=new_pwd), parse_mode="HTML")
+                await callback.answer(t("cb_pwd_changed_toast", lang, "bot"), show_alert=False)
             else:
-                await callback.answer("Пользователь не найден", show_alert=True)
+                await callback.answer(t("user_not_found_alert", lang, "bot"), show_alert=True)
         except Exception as e:
             logging.error(f"Error resetting password via bot: {e}")
-            await callback.answer(f"Ошибка: {e}", show_alert=True)
+            await callback.answer(t("error_alert_text", lang, "bot", error=e), show_alert=True)
 
 
 async def main():
     if not bot:
-        print("Telegram Bot Token не задан. Бот запущен не будет.")
+        print(t("token_missing_print", get_lang(), "bot"))
         return
         
     logging.info("Starting Telegram Mini Bot...")

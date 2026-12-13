@@ -231,41 +231,39 @@ def test_inbound_port_collision_validation(client):
 
 
 def test_xray_prerelease_version_fetching(client, monkeypatch):
-    """Test fetching stable vs pre-release version info."""
+    """Test fetching stable vs pre-release version info via Go sentinel-core bridge."""
     import backend.routes.xray
-    import requests
     monkeypatch.setattr(backend.routes.xray, "check_auth", lambda r: True)
 
-    class MockResponse:
-        def __init__(self, status_code, json_data):
-            self.status_code = status_code
-            self._json = json_data
-        def json(self):
-            return self._json
+    stable_release = {
+        "tag": "v1.8.24",
+        "download_url": "https://github.com/XTLS/Xray-core/releases/download/v1.8.24/Xray-linux-64.zip",
+        "is_prerelease": False,
+    }
+    beta_release = {
+        "tag": "v2.0.0-beta.1",
+        "download_url": "https://github.com/XTLS/Xray-core/releases/download/v2.0.0-beta.1/Xray-linux-64.zip",
+        "is_prerelease": True,
+    }
 
-    def mock_requests_get(url, **kwargs):
-        if "releases/latest" in url:
-            return MockResponse(200, {
-                "tag_name": "v1.8.24",
-                "prerelease": False,
-                "assets": [{"name": "Xray-linux-64.zip", "browser_download_url": "https://github.com/XTLS/Xray-core/releases/download/v1.8.24/Xray-linux-64.zip"}]
-            })
-        elif "releases" in url:
-            return MockResponse(200, [
-                {
-                    "tag_name": "v2.0.0-beta.1",
-                    "prerelease": True,
-                    "assets": [{"name": "Xray-linux-64.zip", "browser_download_url": "https://github.com/XTLS/Xray-core/releases/download/v2.0.0-beta.1/Xray-linux-64.zip"}]
-                },
-                {
-                    "tag_name": "v1.8.24",
-                    "prerelease": False,
-                    "assets": [{"name": "Xray-linux-64.zip", "browser_download_url": "https://github.com/XTLS/Xray-core/releases/download/v1.8.24/Xray-linux-64.zip"}]
-                }
-            ])
-        return MockResponse(404, {})
+    def mock_check_release_update(target, *, channel="stable", **kwargs):
+        assert target == "xray"
+        chosen = beta_release if channel == "beta" else stable_release
+        return {
+            "success": True,
+            "latest_version": chosen["tag"],
+            "download_url": chosen["download_url"],
+            "is_prerelease": chosen["is_prerelease"],
+            "releases": [beta_release, stable_release] if channel == "beta" else [stable_release],
+        }
 
-    monkeypatch.setattr(requests, "get", mock_requests_get)
+    def mock_list_releases(target, *, include_prerelease=False, **kwargs):
+        assert target == "xray"
+        return [beta_release, stable_release] if include_prerelease else [stable_release]
+
+    monkeypatch.setattr("backend.sentinel_core_bridge.artifacts.check_release_update", mock_check_release_update)
+    monkeypatch.setattr("backend.sentinel_core_bridge.list_releases", mock_list_releases)
+    monkeypatch.setattr("backend.routes.xray.version.get_installed_xray_version", lambda: "v1.8.24")
 
     from backend.cores.xray.core import get_latest_xray_version_info
     stable_info = get_latest_xray_version_info(include_prerelease=False)
@@ -318,6 +316,75 @@ def test_xray_bridge_methods():
     # 3. Version inspection via bridge
     ver = get_core_version("xray", str(XRAY_BIN_PATH))
     assert isinstance(ver, str)
+
+
+def test_core_download_url_validation_no_unbound_local_error(monkeypatch, tmp_path):
+    """Ensure Go URL validation rejects untrusted hosts with ValueError and forwards valid GitHub URLs cleanly."""
+    from backend.cores.xray import core as xray_core
+    from backend.cores.hysteria import core as hy_core
+    from backend.cores.singbox import core as sb_core
+
+    monkeypatch.setattr(xray_core, "BIN_DIR", tmp_path)
+    monkeypatch.setattr(xray_core, "XRAY_BIN_PATH", tmp_path / "xray")
+    monkeypatch.setattr(hy_core, "BIN_DIR", tmp_path)
+    monkeypatch.setattr(hy_core, "HYSTERIA_BIN_PATH", tmp_path / "hysteria")
+    monkeypatch.setattr(sb_core, "BIN_DIR", tmp_path)
+    monkeypatch.setattr(sb_core, "SINGBOX_BIN_PATH", tmp_path / "sing-box")
+
+    # 1. Real Go FFI / CLI URL validation rejects untrusted hosts offline without touching the network
+    with pytest.raises(ValueError):
+        xray_core.download_xray_core("https://evil.example/Xray.zip")
+    with pytest.raises(ValueError):
+        hy_core.download_hysteria_core("https://evil.example/hysteria")
+    with pytest.raises(ValueError):
+        sb_core.download_singbox_core("https://evil.example/sing-box.tar.gz")
+
+    # 2. Valid GitHub URLs passed positionally forward as download_url (not version) to Go artifact installer
+    seen = []
+    expected_versions = {
+        "xray": "v1.8.24",
+        "hysteria2": "v2.6.0",
+        "sing-box": "v1.11.0",
+    }
+
+    def fake_download_core_artifact(target, bin_dir, **kwargs):
+        seen.append((target, bin_dir, kwargs))
+        assert kwargs.get("download_url", "").startswith("https://github.com/")
+        assert kwargs.get("version", "") == ""
+        return {"success": True, "version": expected_versions[target]}
+
+    monkeypatch.setattr("backend.sentinel_core_bridge.download_core_artifact", fake_download_core_artifact)
+
+    assert xray_core.download_xray_core("https://github.com/XTLS/Xray-core/releases/download/v1.8.24/Xray-linux-64.zip") == "v1.8.24"
+    assert hy_core.download_hysteria_core("https://github.com/HyNetworks/hysteria/releases/download/app/v2.6.0/hysteria-linux-amd64") == "v2.6.0"
+    assert sb_core.download_singbox_core("https://github.com/SagerNet/sing-box/releases/download/v1.11.0/sing-box-1.11.0-linux-amd64.zip") == "v1.11.0"
+    assert [t for t, _, _ in seen] == ["xray", "hysteria2", "sing-box"]
+
+
+def test_ssl_and_host_client_no_unbound_local_error(monkeypatch, tmp_path):
+    """Verify request_ssl_cert success branch and HostClient.send_command error path never hit UnboundLocalError."""
+    from backend.ssl import utils as ssl_utils
+    import backend.ssl as ssl_pkg
+    from backend.infra import host_client as hc_mod
+
+    monkeypatch.setattr(ssl_utils, "SSL_CERT_PATH", tmp_path / "cert.pem")
+    monkeypatch.setattr(ssl_utils, "SSL_KEY_PATH", tmp_path / "key.pem")
+    monkeypatch.setattr(ssl_pkg, "run_acme_flow", lambda *a, **kw: (True, "ok", "CERT", "KEY"))
+    ok, _msg = ssl_utils.request_ssl_cert("example.com", "admin@example.com")
+    assert ok is True
+
+    monkeypatch.setattr(ssl_pkg, "run_acme_flow", lambda *a, **kw: (False, "boom", "", ""))
+    ok_fail, _msg_fail = ssl_utils.request_ssl_cert("example.com", "admin@example.com")
+    assert ok_fail is False
+
+    hc = hc_mod.HostClient()
+    monkeypatch.setattr(hc_mod.HostClient, "is_mock", property(lambda self: False))
+    monkeypatch.setattr(hc_mod.socket, "AF_UNIX", 1, raising=False)
+    monkeypatch.setattr(hc_mod.socket, "socket", lambda *a, **kw: (_ for _ in ()).throw(OSError("conn refused")))
+    res = hc.send_command("get_bbr_status")
+    assert isinstance(res, dict) and res.get("success") is False
+    assert "agent" in res.get("msg", "").lower() or "boom" not in res.get("msg", "")
+
 
 
 

@@ -28,6 +28,7 @@ from .common import (
     ProgressBar,
     log_error,
     log_info,
+    ut,
     log_success,
     log_warn,
 )
@@ -70,7 +71,7 @@ class Downloader:
         """Fetches Content-Length header by following redirects (-L)."""
         if shutil.which("curl"):
             try:
-                cmd = ["curl", "-sIL", "-k", "--connect-timeout", "3", "--max-time", "5", "-H", f"User-Agent: {USER_AGENT}"]
+                cmd = ["curl", "-sIL", "--connect-timeout", "3", "--max-time", "5", "-H", f"User-Agent: {USER_AGENT}"]
                 if use_proxy and self.proxy_url:
                     p = self.proxy_url
                     if p.startswith("socks5://"):
@@ -118,7 +119,7 @@ class Downloader:
         pbar = ProgressBar(filename=filename_label, total_bytes=total_size)
 
         curl_cmd = [
-            "curl", "-fsSL", "-k",
+            "curl", "-fsSL",
             "--connect-timeout", "4",
             "--max-time", str(int(timeout)),
             "--speed-time", "4",
@@ -153,7 +154,7 @@ class Downloader:
                             pct, spd, eta = self._compute_progress_stats(cur_size, total_size, pb_start, pb_speed)
                             try:
                                 cb({
-                                    "stage": f"Загрузка {filename_label}",
+                                    "stage": ut("stage_downloading", filename=filename_label),
                                     "percent": pct,
                                     "downloaded_bytes": cur_size,
                                     "total_bytes": total_size,
@@ -185,7 +186,7 @@ class Downloader:
                     if cb:
                         try:
                             cb({
-                                "stage": f"Загрузка {filename_label} завершена",
+                                "stage": ut("stage_download_complete", filename=filename_label),
                                 "percent": 100,
                                 "downloaded_bytes": file_size,
                                 "total_bytes": total_size or file_size,
@@ -232,8 +233,6 @@ class Downloader:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
             handlers: list = [urllib.request.HTTPSHandler(context=ctx)]
 
             if use_proxy and self.proxy_url and not self.proxy_url.startswith("socks"):
@@ -264,7 +263,7 @@ class Downloader:
                             pct, spd, eta = self._compute_progress_stats(dl_bytes, total_bytes, start_time, pb_speed)
                             try:
                                 cb({
-                                    "stage": f"Загрузка {filename_label}",
+                                    "stage": ut("stage_downloading", filename=filename_label),
                                     "percent": pct,
                                     "downloaded_bytes": dl_bytes,
                                     "total_bytes": total_bytes,
@@ -292,7 +291,7 @@ class Downloader:
                     if cb:
                         try:
                             cb({
-                                "stage": f"Загрузка {filename_label} завершена",
+                                "stage": ut("stage_download_complete", filename=filename_label),
                                 "percent": 100,
                                 "downloaded_bytes": file_size,
                                 "total_bytes": total_bytes or file_size,
@@ -328,7 +327,7 @@ class Downloader:
         """Downloads a file trying active proxy FIRST if available, then fast CDN mirrors."""
         cb = progress_callback or self.progress_callback
         log_name = filename_for_log or os.path.basename(dest_path)
-        log_info(f"Загрузка {BOLD}{log_name}{RESET}...")
+        log_info(ut("downloading_item", item=f"{BOLD}{log_name}{RESET}"))
 
         candidate_urls: List[Tuple[str, bool]] = []
         if self.proxy_url:
@@ -346,7 +345,7 @@ class Downloader:
             if self._download_with_urllib(url, dest_path, use_proxy=use_proxy, filename_label=log_name, expected_size=expected_size, timeout=25.0, progress_callback=cb):
                 return True
 
-        log_error(f"Не удалось загрузить {log_name} ни с одного источника.")
+        log_error(ut("download_failed_all_sources", name=log_name))
         return False
 
     def download_bytes_with_mirrors(
@@ -356,8 +355,8 @@ class Downloader:
         expected_size: int = 0,
     ) -> Optional[bytes]:
         """Downloads bytes directly into memory with live ProgressBar and automated failover."""
-        log_name = label_for_log or "архива"
-        log_info(f"Загрузка архива {BOLD}{log_name}{RESET}...")
+        log_name = label_for_log or ut("archive_fallback_label")
+        log_info(ut("downloading_archive", item=f"{BOLD}{log_name}{RESET}"))
 
         tmp_dest = f"/tmp/download_bytes_{os.getpid()}.tmp"
         if platform.system() == "Windows":
@@ -399,7 +398,7 @@ class Downloader:
             if shutil.which("curl"):
                 try:
                     curl_cmd = [
-                        "curl", "-fsSL", "-k",
+                        "curl", "-fsSL",
                         "--connect-timeout", "3",
                         "--max-time", str(int(timeout)),
                         "-H", f"User-Agent: {USER_AGENT}",
@@ -429,8 +428,6 @@ class Downloader:
                     },
                 )
                 ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
                 handlers = [urllib.request.HTTPSHandler(context=ctx)]
                 if use_proxy and self.proxy_url and not self.proxy_url.startswith("socks"):
                     handlers.append(urllib.request.ProxyHandler({"http": self.proxy_url, "https": self.proxy_url}))

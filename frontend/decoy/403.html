@@ -1,0 +1,19 @@
+{% extends "_error_layout.html" %}
+{% block page_title %}403 Access Forbidden{% endblock %}
+{% block accent_theme %}rose{% endblock %}
+{% block badge_label %}HTTP 403 &bull; SECURITY POLICY{% endblock %}
+{% block status_tag %}ACCESS CONTROL // 403{% endblock %}
+{% block headline %}Access Restricted by Policy{% endblock %}
+{% block lead %}Your request was received by the edge fabric, but permission to view this resource is restricted under active access control rules.{% endblock %}
+{% block illustration %}
+<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+    <rect x="9" y="10" width="6" height="5" rx="1"/>
+    <path d="M10 10V8a2 2 0 1 1 4 0v2"/>
+</svg>
+{% endblock %}
+{% block guidance_items %}
+<li>Confirm that your client identity or corporate IP range is authorized for this environment.</li>
+<li>Directory indexing and internal administrative endpoints are disabled by default policy.</li>
+<li>If you believe this restriction is unintended, send Reference ID <strong>{{ edge_ref }}</strong> to support.</li>
+{% endblock %}

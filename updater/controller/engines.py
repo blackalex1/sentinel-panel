@@ -27,6 +27,7 @@ from ..ui import (
     log_info,
     log_success,
     log_warn,
+    ut,
 )
 from ..core.downloader import Downloader
 
@@ -112,9 +113,9 @@ class ProxyEngineManager:
                     sb_ver = m.group(1)
                 else:
                     first_line = out.strip().split("\n")[0]
-                    sb_ver = first_line.split()[2] if len(first_line.split()) > 2 else "установлен"
+                    sb_ver = first_line.split()[2] if len(first_line.split()) > 2 else ut("eng_installed_word")
             except Exception:
-                sb_ver = "установлен"
+                sb_ver = ut("eng_installed_word")
 
         # Xray-core
         xray_bin = os.path.join(self.bin_dir, "xray.exe" if platform.system() == "Windows" else "xray")
@@ -132,9 +133,9 @@ class ProxyEngineManager:
                     xray_ver = m.group(1)
                 else:
                     first_line = out.strip().split("\n")[0]
-                    xray_ver = first_line.split()[1] if len(first_line.split()) > 1 else "установлен"
+                    xray_ver = first_line.split()[1] if len(first_line.split()) > 1 else ut("eng_installed_word")
             except Exception:
-                xray_ver = "установлен"
+                xray_ver = ut("eng_installed_word")
 
         return sb_ver, xray_ver
 
@@ -160,7 +161,7 @@ class ProxyEngineManager:
         clean_ver = tag.lstrip("v")
         os_name, arch_sb, _ = self._get_platform_info()
 
-        log_info(f"Загрузка Sing-box {BOLD}{tag}{RESET} для {os_name}/{arch_sb}...")
+        log_info(f"{ut('eng_dl_sb')} {BOLD}{tag}{RESET} {ut('eng_for_platform')} {os_name}/{arch_sb}...")
 
         if os_name == "windows":
             filename = f"sing-box-{clean_ver}-windows-{arch_sb}.zip"
@@ -172,7 +173,7 @@ class ProxyEngineManager:
         direct_url = f"https://github.com/SagerNet/sing-box/releases/download/{tag}/{filename}"
         data = self.downloader.download_bytes_with_mirrors(direct_url, label_for_log=filename)
         if not data:
-            log_error(f"Не удалось загрузить архив Sing-box {filename}")
+            log_error(ut("eng_sb_dl_err", filename=filename))
             return False
 
         target_bin = os.path.join(self.bin_dir, "sing-box.exe" if os_name == "windows" else "sing-box")
@@ -210,7 +211,7 @@ class ProxyEngineManager:
                         pass
                 os.replace(tmp_target, target_bin)
                 self._apply_linux_core_caps(target_bin)
-                log_success(f"Sing-box {tag} установлен -> {target_bin}")
+                log_success(ut("eng_sb_installed", tag=tag, path=target_bin))
                 return True
         except Exception as e:
             if os.path.exists(tmp_target):
@@ -218,7 +219,7 @@ class ProxyEngineManager:
                     os.remove(tmp_target)
                 except Exception:
                     pass
-            log_error(f"Ошибка распаковки Sing-box: {e}")
+            log_error(ut("eng_sb_unpack_err", error=e))
             return False
 
         return False
@@ -234,7 +235,7 @@ class ProxyEngineManager:
             tag = "v" + tag
 
         os_name, _, arch_xray = self._get_platform_info()
-        log_info(f"Загрузка Xray-core {BOLD}{tag}{RESET} для {os_name}/{arch_xray}...")
+        log_info(f"{ut('eng_dl_xray')} {BOLD}{tag}{RESET} {ut('eng_for_platform')} {os_name}/{arch_xray}...")
 
         if os_name == "windows":
             filename = f"Xray-windows-{arch_xray}.zip"
@@ -246,7 +247,7 @@ class ProxyEngineManager:
         direct_url = f"https://github.com/XTLS/Xray-core/releases/download/{tag}/{filename}"
         data = self.downloader.download_bytes_with_mirrors(direct_url, label_for_log=filename)
         if not data:
-            log_error(f"Не удалось загрузить архив Xray-core {filename}")
+            log_error(ut("eng_xray_dl_err", filename=filename))
             return False
 
         target_bin = os.path.join(self.bin_dir, "xray.exe" if os_name == "windows" else "xray")
@@ -275,10 +276,10 @@ class ProxyEngineManager:
 
             if os.path.isfile(target_bin) and os.path.getsize(target_bin) > 0:
                 self._apply_linux_core_caps(target_bin)
-                log_success(f"Xray-core {tag} установлен -> {target_bin}")
+                log_success(ut("eng_xray_installed", tag=tag, path=target_bin))
                 return True
         except Exception as e:
-            log_error(f"Ошибка распаковки Xray-core: {e}")
+            log_error(ut("eng_xray_unpack_err", error=e))
             return False
 
         return False
@@ -289,16 +290,16 @@ class ProxyEngineManager:
 
         if not sys.stdin.isatty() or self.auto_mode:
             if not sb_cur:
-                log_info("Sing-box не обнаружен. Автоматическая загрузка...")
+                log_info(ut("eng_sb_auto_dl"))
                 self.download_singbox()
             return
 
         sb_latest = self.fetch_latest_release("SagerNet/sing-box")
         xray_latest = self.fetch_latest_release("XTLS/Xray-core")
 
-        log_banner("🚀 PROXY / VPN ДВИЖКИ", "Установка и обновление Sing-box / Xray-core")
-        sb_disp = f"{GREEN}{sb_cur}{RESET}" if sb_cur else f"{RED}Не установлен{RESET}"
-        xray_disp = f"{GREEN}{xray_cur}{RESET}" if xray_cur else f"{RED}Не установлен{RESET}"
+        log_banner(ut("eng_banner_title"), ut("eng_banner_sub"))
+        sb_disp = f"{GREEN}{sb_cur}{RESET}" if sb_cur else f"{RED}{ut('eng_not_installed_word')}{RESET}"
+        xray_disp = f"{GREEN}{xray_cur}{RESET}" if xray_cur else f"{RED}{ut('eng_not_installed_word')}{RESET}"
 
         print(f"  • Sing-box:  {sb_disp} (GitHub: {CYAN}{sb_latest or '—'}{RESET})")
         print(f"  • Xray-core: {xray_disp} (GitHub: {CYAN}{xray_latest or '—'}{RESET})\n")
@@ -307,19 +308,19 @@ class ProxyEngineManager:
         default_choice = "4" if is_sb_installed else "1"
 
         if not is_sb_installed:
-            print(f"  {CYAN}1){RESET} 🟢 Установить Sing-box [Рекомендуется / По умолчанию]")
-            print(f"  {CYAN}2){RESET} 🟢 Установить Xray-core")
-            print(f"  {CYAN}3){RESET} 🌐 Установить оба движка (Sing-box + Xray-core)")
-            print(f"  {CYAN}4){RESET} ⏹️  Пропустить установку движков\n")
+            print(f"  {CYAN}1){RESET} 🟢 {ut('eng_opt_install_sb')}")
+            print(f"  {CYAN}2){RESET} 🟢 {ut('eng_opt_install_xray')}")
+            print(f"  {CYAN}3){RESET} 🌐 {ut('eng_opt_install_both')}")
+            print(f"  {CYAN}4){RESET} ⏹️  {ut('eng_opt_skip_install')}\n")
         else:
-            print(f"  {CYAN}1){RESET} 🔄 Обновить / переустановить Sing-box")
-            print(f"  {CYAN}2){RESET} 🔄 Обновить / переустановить Xray-core")
-            print(f"  {CYAN}3){RESET} 🌐 Обновить оба движка")
-            print(f"  {CYAN}4){RESET} ⏹️  Оставить текущие версии [По умолчанию / Пропустить]\n")
+            print(f"  {CYAN}1){RESET} 🔄 {ut('eng_opt_update_sb')}")
+            print(f"  {CYAN}2){RESET} 🔄 {ut('eng_opt_update_xray')}")
+            print(f"  {CYAN}3){RESET} 🌐 {ut('eng_opt_update_both')}")
+            print(f"  {CYAN}4){RESET} ⏹️  {ut('eng_opt_keep_current')}\n")
 
         while True:
             try:
-                raw = input(f"  {BOLD}Выберите вариант [1-4]{RESET} (по умолчанию {default_choice}): ").strip()
+                raw = input(f"  {BOLD}{ut('prompt_choose_1_4')}{RESET} ({ut('default_word')} {default_choice}): ").strip()
             except (EOFError, KeyboardInterrupt):
                 print("")
                 raw = default_choice
@@ -336,5 +337,5 @@ class ProxyEngineManager:
                 self.download_xray(xray_latest)
                 break
             elif choice == "4":
-                log_info("Обновление прокси-движков пропущено.")
+                log_info(ut("eng_skipped"))
                 break

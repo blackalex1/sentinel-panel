@@ -2,11 +2,12 @@ import { apiFetch } from "../../api.js";
 import { t } from "../../i18n.js";
 import { formatBytes } from "../../ui.js";
 import { openGlobalTrafficDetailsModal } from "./traffic_modal.js";
+import { ui } from "../../../facade/index.js";
 
 let globalTrafficChartInstance = null;
 
 export async function loadGlobalTrafficChart() {
-    const canvas = document.getElementById("globalTrafficChart");
+    const canvas = ui.el("dashboard.charts.globalTrafficCanvas");
     if (!canvas) return;
     
     const res = await apiFetch("/panel/api/system/global-traffic");
@@ -43,6 +44,13 @@ export async function loadGlobalTrafficChart() {
         globalTrafficChartInstance.destroy();
     }
     
+    const isObsidian = typeof document !== "undefined"
+        && document.documentElement?.getAttribute("data-theme") === "obsidian-glass";
+    const upBorder = isObsidian ? "#8a92e6" : "#10b981";
+    const upStops = isObsidian ? ["rgba(138, 146, 230, 0.55)", "rgba(94, 106, 210, 0.08)"] : ["rgba(16, 185, 129, 0.35)", "rgba(16, 185, 129, 0.02)"];
+    const downBorder = isObsidian ? "#38b266" : "#f43f5e";
+    const downStops = isObsidian ? ["rgba(56, 178, 102, 0.55)", "rgba(56, 178, 102, 0.08)"] : ["rgba(244, 63, 94, 0.35)", "rgba(244, 63, 94, 0.02)"];
+
     if (window.Chart) {
         globalTrafficChartInstance = new window.Chart(ctx, {
             type: 'bar',
@@ -52,54 +60,58 @@ export async function loadGlobalTrafficChart() {
                     {
                         label: `${t("traffic_upload", "Загрузка")} (${unitName})`,
                         data: uploadData,
-                        borderColor: '#10b981',
+                        borderColor: upBorder,
                         backgroundColor: (context) => {
                             const chart = context.chart;
                             const {ctx, chartArea} = chart;
-                            if (!chartArea) return 'rgba(16, 185, 129, 0.2)';
+                            if (!chartArea) return upStops[1];
                             const gradient = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-                            gradient.addColorStop(0, 'rgba(16, 185, 129, 0.35)');
-                            gradient.addColorStop(1, 'rgba(16, 185, 129, 0.02)');
+                            gradient.addColorStop(0, upStops[0]);
+                            gradient.addColorStop(1, upStops[1]);
                             return gradient;
                         },
                         borderWidth: 1.5,
                         borderRadius: 4,
-                        barPercentage: 0.75,
-                        categoryPercentage: 0.75
+                        barPercentage: 0.78,
+                        categoryPercentage: 0.78
                     },
                     {
                         label: `${t("traffic_download", "Скачивание")} (${unitName})`,
                         data: downloadData,
-                        borderColor: '#f43f5e',
+                        borderColor: downBorder,
                         backgroundColor: (context) => {
                             const chart = context.chart;
                             const {ctx, chartArea} = chart;
-                            if (!chartArea) return 'rgba(244, 63, 94, 0.2)';
+                            if (!chartArea) return downStops[1];
                             const gradient = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-                            gradient.addColorStop(0, 'rgba(244, 63, 94, 0.35)');
-                            gradient.addColorStop(1, 'rgba(244, 63, 94, 0.02)');
+                            gradient.addColorStop(0, downStops[0]);
+                            gradient.addColorStop(1, downStops[1]);
                             return gradient;
                         },
                         borderWidth: 1.5,
                         borderRadius: 4,
-                        barPercentage: 0.75,
-                        categoryPercentage: 0.75
+                        barPercentage: 0.78,
+                        categoryPercentage: 0.78
                     }
                 ]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: {
+                    mode: 'index',
+                    intersect: false
+                },
                 plugins: {
                     legend: {
                         labels: {
-                            color: 'rgba(255, 255, 255, 0.7)',
+                            color: 'rgba(255, 255, 255, 0.75)',
                             font: { family: "'Outfit', 'Inter', 'Segoe UI', sans-serif", size: 12, weight: 600 }
                         }
                     },
                     tooltip: {
-                        backgroundColor: 'rgba(15, 23, 42, 0.95)',
-                        borderColor: 'rgba(255, 255, 255, 0.08)',
+                        backgroundColor: 'rgba(14, 16, 23, 0.96)',
+                        borderColor: 'rgba(138, 146, 230, 0.32)',
                         borderWidth: 1,
                         titleFont: { family: "'Outfit', 'Inter', 'Segoe UI', sans-serif", size: 12, weight: 600 },
                         bodyFont: { family: "'Outfit', 'Inter', 'Segoe UI', sans-serif", size: 12 },
@@ -111,8 +123,14 @@ export async function loadGlobalTrafficChart() {
                                 const isUpload = context.datasetIndex === 0;
                                 const rec = records[context.dataIndex];
                                 const rawBytes = isUpload ? (rec ? rec.up : 0) : (rec ? rec.down : 0);
-                                const title = isUpload ? t("traffic_upload", "Загрузка") : t("traffic_download", "Скачивание");
+                                const title = isUpload ? t("traffic_upload", "Загрузка (Up)") : t("traffic_download", "Скачивание (Down)");
                                 return ` ${title}: ${formatBytes(rawBytes)}`;
+                            },
+                            afterBody: function(items) {
+                                if (!items || !items.length) return [];
+                                const rec = records[items[0].dataIndex];
+                                const totalBytes = (rec ? (rec.up || 0) + (rec.down || 0) : 0);
+                                return [` ${t("traffic_total_day", "Всего за день")}: ${formatBytes(totalBytes)}`];
                             }
                         }
                     }
@@ -156,7 +174,7 @@ export async function loadGlobalTrafficChart() {
         });
     }
 
-    const btnDetails = document.getElementById("btn-open-traffic-details");
+    const btnDetails = ui.el("dashboard.metrics.openTrafficDetailsBtn");
     if (btnDetails && !btnDetails._hasClick) {
         btnDetails._hasClick = true;
         btnDetails.addEventListener("click", () => {

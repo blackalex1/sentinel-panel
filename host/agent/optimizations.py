@@ -4,6 +4,46 @@ import logging
 import subprocess
 from pathlib import Path
 
+def _available_cc_algorithms() -> list[str]:
+    avail_path = "/proc/sys/net/ipv4/tcp_available_congestion_control"
+    if not os.path.exists(avail_path):
+        return []
+    try:
+        with open(avail_path, "r") as f:
+            return f.read().strip().split()
+    except Exception:
+        return []
+
+
+def _ensure_tcp_bbr_module() -> tuple[bool, str]:
+    """Ensures the tcp_bbr kernel module is loaded and persisted via modules-load.d."""
+    if "bbr" in _available_cc_algorithms():
+        return True, ""
+
+    mod_err = ""
+    try:
+        res = subprocess.run(["modprobe", "tcp_bbr"], capture_output=True, text=True, timeout=10)
+        if res.returncode != 0:
+            mod_err = (res.stderr or res.stdout or "").strip()
+    except Exception as exc:
+        mod_err = str(exc)
+
+    if "bbr" in _available_cc_algorithms():
+        try:
+            ml_dir = Path("/etc/modules-load.d")
+            ml_dir.mkdir(parents=True, exist_ok=True)
+            (ml_dir / "sentinel-bbr.conf").write_text("tcp_bbr\n", encoding="utf-8")
+        except Exception as exc:
+            logging.warning(f"Could not persist /etc/modules-load.d/sentinel-bbr.conf: {exc}")
+        return True, ""
+
+    detail = f" ({mod_err})" if mod_err else ""
+    return False, (
+        f"Kernel BBR module (tcp_bbr) is not available or failed to load{detail}. "
+        "Please run 'sudo modprobe tcp_bbr' on the host machine, or enable BBR on the parent host."
+    )
+
+
 def get_bbr_status() -> bool:
     """Checks if BBR congestion control is active in the kernel."""
     try:
@@ -16,8 +56,9 @@ def get_bbr_status() -> bool:
         logging.error(f"Failed to read BBR status: {e}")
     return False
 
+
 def enable_bbr() -> tuple[bool, str]:
-    """Enables BBR on the Linux host by writing to sysctl.conf and reloading."""
+    """Enables BBR on the Linux host via kernel module load, sysctl.d persistence, and live verification."""
     if sys.platform != "linux":
         return False, "BBR is only supported on Linux host."
 
@@ -26,70 +67,74 @@ def enable_bbr() -> tuple[bool, str]:
 
     if not os.path.exists(cc_path) or not os.path.exists(qdisc_path):
         return False, (
-            "BBR cannot be configured inside a container (LXC/OpenVZ) or the kernel module tcp_bbr is not loaded. "
-            "Please run 'sudo modprobe tcp_bbr' on the host machine, and if this is an LXC container, "
-            "enable BBR on the physical Proxmox/parent host."
+            "BBR cannot be configured inside an unprivileged container or sysctl procfs is missing. "
+            "Please enable BBR on the parent Linux host."
         )
 
+    mod_ok, mod_msg = _ensure_tcp_bbr_module()
+    if not mod_ok:
+        return False, mod_msg
+
     try:
+        sysctl_conf_dir = Path("/etc/sysctl.d")
+        sysctl_conf_dir.mkdir(parents=True, exist_ok=True)
+        bbr_conf = sysctl_conf_dir / "99-sentinel-bbr.conf"
+        bbr_conf.write_text(
+            "# Enabled by Sentinel Host Agent\n"
+            "net.core.default_qdisc = fq\n"
+            "net.ipv4.tcp_congestion_control = bbr\n",
+            encoding="utf-8",
+        )
+
+        # Keep legacy /etc/sysctl.conf in sync only if it already exists
         sysctl_path = "/etc/sysctl.conf"
-        lines = []
         if os.path.exists(sysctl_path):
-            with open(sysctl_path, "r") as f:
+            with open(sysctl_path, "r", encoding="utf-8") as f:
                 lines = f.readlines()
+            has_qdisc = any("net.core.default_qdisc" in ln and not ln.strip().startswith("#") for ln in lines)
+            has_bbr = any("net.ipv4.tcp_congestion_control" in ln and not ln.strip().startswith("#") for ln in lines)
+            if not has_qdisc or not has_bbr:
+                with open(sysctl_path, "a", encoding="utf-8") as f:
+                    if not has_qdisc:
+                        f.write("\n# Enabled by Sentinel Host Agent\nnet.core.default_qdisc=fq\n")
+                    if not has_bbr:
+                        f.write("net.ipv4.tcp_congestion_control=bbr\n")
 
-        has_qdisc = False
-        has_bbr = False
-        for line in lines:
-            if "net.core.default_qdisc" in line and not line.strip().startswith("#"):
-                has_qdisc = True
-            if "net.ipv4.tcp_congestion_control" in line and not line.strip().startswith("#"):
-                has_bbr = True
+        for p_path, p_val in ((qdisc_path, "fq"), (cc_path, "bbr")):
+            with open(p_path, "w", encoding="utf-8") as pf:
+                pf.write(p_val)
 
-        modified = False
-        with open(sysctl_path, "a") as f:
-            if not has_qdisc:
-                f.write("\n# Enabled by Sentinel Host Agent\nnet.core.default_qdisc=fq\n")
-                modified = True
-            if not has_bbr:
-                f.write("net.ipv4.tcp_congestion_control=bbr\n")
-                modified = True
-
+        reload_err = ""
         try:
-            subprocess.run(["sysctl", "-p"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["sysctl", "-p", str(bbr_conf)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         except subprocess.CalledProcessError as e:
-            if get_bbr_status():
-                return True, "BBR enabled successfully (sysctl reload reported warnings but BBR is active)."
-            return False, f"Failed to reload sysctl config: {e}. If this is a container, BBR must be enabled on the parent host."
-        
+            reload_err = (e.stderr or str(e)).strip()
+
         if get_bbr_status():
             return True, "BBR enabled successfully."
-        else:
-            return False, "BBR settings written, but BBR is not active (kernel reload failed)."
+        detail = f": {reload_err}" if reload_err else ""
+        return False, f"BBR configuration written, but kernel tcp_congestion_control is not 'bbr'{detail}."
 
     except Exception as e:
-        return False, f"Error configuring sysctl.conf: {e}"
+        return False, f"Error enabling BBR: {e}"
+
 
 def get_optimization_status() -> bool:
-    """Checks if the networking optimizations are active."""
+    """Checks whether Sentinel networking optimizations are actually active in kernel procfs."""
     try:
         fastopen_path = "/proc/sys/net/ipv4/tcp_fastopen"
-        if os.path.exists(fastopen_path):
-            with open(fastopen_path, "r") as f:
-                val = f.read().strip()
-                if val == "3":
-                    return True
-
         somaxconn_path = "/proc/sys/net/core/somaxconn"
-        if os.path.exists(somaxconn_path):
-            with open(somaxconn_path, "r") as f:
-                val = f.read().strip()
-                if val.isdigit() and int(val) >= 32768:
-                    return True
-
-        conf_file = Path("/etc/sysctl.d/99-sentinel-profile.conf")
-        if conf_file.exists():
-            return True
+        if not (os.path.exists(fastopen_path) and os.path.exists(somaxconn_path)):
+            return False
+        with open(fastopen_path, "r") as f:
+            fastopen_val = f.read().strip()
+        with open(somaxconn_path, "r") as f:
+            somaxconn_val = f.read().strip()
+        if fastopen_val != "3" or not somaxconn_val.isdigit() or int(somaxconn_val) < 32768:
+            return False
+        if "bbr" in _available_cc_algorithms() and not get_bbr_status():
+            return False
+        return True
     except Exception:
         pass
     return False
@@ -135,6 +180,10 @@ def apply_network_optimizations() -> tuple[bool, str]:
         return False, "Network optimization is only supported on Linux hosts."
         
     try:
+        mod_ok, mod_msg = _ensure_tcp_bbr_module()
+        if not mod_ok:
+            logging.warning(f"tcp_bbr module unavailable during network optimizations: {mod_msg}")
+
         sysctl_conf_dir = Path("/etc/sysctl.d")
         sysctl_conf_dir.mkdir(parents=True, exist_ok=True)
         conf_file = sysctl_conf_dir / "99-sentinel-profile.conf"
@@ -171,12 +220,14 @@ net.ipv4.tcp_fastopen = 3
             "/proc/sys/net/ipv4/tcp_keepalive_probes": "5",
             "/proc/sys/net/ipv4/tcp_fastopen": "3",
         }
+        write_errors = []
         for p_path, p_val in proc_mappings.items():
             if os.path.exists(p_path):
                 try:
                     with open(p_path, "w") as pf:
                         pf.write(p_val)
                 except Exception as write_err:
+                    write_errors.append(f"{p_path}: {write_err}")
                     logging.warning(f"Could not write directly to {p_path}: {write_err}")
 
         # Reload the specific sentinel configuration file
@@ -222,8 +273,12 @@ root hard nofile 1000000
                 logging.warning("ethtool is missing and could not be auto-installed. Skipping UDP GSO/GRO configuration.")
         except Exception as e:
             logging.warning(f"Failed to enable UDP GSO/GRO: {e}")
+
+        if not get_optimization_status():
+            detail = "; ".join(write_errors) if write_errors else "kernel sysctl parameters did not verify"
+            return False, f"Failed to activate network optimizations on kernel: {detail}"
             
-        return True, "Network optimized (sysctl parameters and security limits written)."
+        return True, "Network optimized (sysctl parameters, BBR, and limits verified active)."
     except Exception as e:
         return False, f"Optimization failed: {str(e)}"
 

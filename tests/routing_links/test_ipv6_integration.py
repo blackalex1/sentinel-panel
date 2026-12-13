@@ -4,33 +4,22 @@ import ipaddress
 import pytest
 from unittest.mock import patch, MagicMock
 
-from backend.links.protocols.utils import format_endpoint
-from backend.links.protocols.vless import build_vless_link
-from backend.links.protocols.hysteria2 import build_hysteria2_link
-from backend.links.protocols.trojan import build_trojan_link
-from backend.links.protocols.shadowsocks import build_shadowsocks_link
-from backend.links.protocols.vmess import build_vmess_link
-from backend.infra.proxy_rotator import parse_vpn_uri
+from backend.links.generator import get_client_links
+from backend.sentinel_core_bridge import generate_proxy_uri, parse_proxy_uri as parse_vpn_uri
 from backend.routes.hysteria.auth import extract_ip_from_addr
 
 
 def test_format_endpoint_ipv4_and_ipv6():
     # RFC 5737 IPv4 Test Address
-    assert format_endpoint("198.51.100.1", 443) == "198.51.100.1:443"
-    
-    # RFC 3849 IPv6 Test Address (unbracketed)
-    assert format_endpoint("2001:db8:1000::1", 443) == "[2001:db8:1000::1]:443"
-    
-    # RFC 3849 IPv6 Test Address (already bracketed)
-    assert format_endpoint("[2001:db8:1000::1]", 443) == "[2001:db8:1000::1]:443"
-    
+    assert "@198.51.100.1:443" in generate_proxy_uri({"protocol": "vless", "uuid": "u1", "address": "198.51.100.1", "port": 443})
+    # RFC 3849 IPv6 Test Address (unbracketed & bracketed)
+    assert "@[2001:db8:1000::1]:443" in generate_proxy_uri({"protocol": "vless", "uuid": "u1", "address": "2001:db8:1000::1", "port": 443})
+    assert "@[2001:db8:1000::1]:443" in generate_proxy_uri({"protocol": "vless", "uuid": "u1", "address": "[2001:db8:1000::1]", "port": 443})
     # Domain Name (RFC 2606)
-    assert format_endpoint("node.example.test", 8443) == "node.example.test:8443"
+    assert "@node.example.test:8443" in generate_proxy_uri({"protocol": "vless", "uuid": "u1", "address": "node.example.test", "port": 8443})
 
 
 def test_vless_link_generation_ipv6():
-    inbound = {"protocol": "vless", "port": 443}
-    client = {"id": "00000000-0000-0000-0000-000000000042", "email": "test_user@example.test"}
     stream_settings = {
         "network": "tcp",
         "security": "reality",
@@ -44,88 +33,75 @@ def test_vless_link_generation_ipv6():
             }
         }
     }
-    
-    link = build_vless_link(
-        inbound=inbound,
-        client=client,
-        host="2001:db8:1000::1",
-        port=443,
-        display_name="IPv6-VLESS-Test",
-        settings={},
-        stream_settings=stream_settings,
-        network="tcp",
-        security="reality",
-        flow="xtls-rprx-vision"
-    )
-    
+    inbound = {
+        "protocol": "vless",
+        "port": 443,
+        "remark": "IPv6-VLESS",
+        "settings": json.dumps({"clients": [{"email": "test_user@example.test", "flow": "xtls-rprx-vision"}]}),
+        "stream_settings": json.dumps(stream_settings),
+    }
+    client = {"id": "00000000-0000-0000-0000-000000000042", "email": "test_user@example.test"}
+
+    link = get_client_links(inbound, client, "2001:db8:1000::1")[0]
+
     assert "@[2001:db8:1000::1]:443" in link
     assert "vless://" in link
     assert "node.example.test" in link
 
 
 def test_hysteria2_link_generation_ipv6():
-    inbound = {"protocol": "hysteria", "port": 8443}
-    client = {"password": "mock_password_ipv6"}
-    stream_settings = {
-        "hysteria": {
-            "sni": "node.example.test",
-            "certMode": "self"
-        }
+    inbound = {
+        "protocol": "hysteria",
+        "port": 8443,
+        "remark": "IPv6-Hy2",
+        "settings": "{}",
+        "stream_settings": json.dumps({
+            "hysteria": {
+                "sni": "node.example.test",
+                "certMode": "self"
+            }
+        }),
     }
-    
-    link = build_hysteria2_link(
-        inbound=inbound,
-        client=client,
-        host="2001:db8:cafe::42",
-        port=8443,
-        display_name="IPv6-Hy2-Test",
-        stream_settings=stream_settings,
-        client_email="hy2_user@example.test"
-    )
-    
+    client = {"password": "mock_password_ipv6", "email": "hy2_user@example.test"}
+
+    link = get_client_links(inbound, client, "2001:db8:cafe::42")[0]
+
     assert "@[2001:db8:cafe::42]:8443" in link
     assert "hysteria2://" in link
 
 
 def test_trojan_link_generation_ipv6():
-    inbound = {"protocol": "trojan", "port": 443}
-    client = {"password": "mock_trojan_password"}
-    stream_settings = {
-        "network": "tcp",
-        "security": "tls",
-        "tlsSettings": {"serverName": "node.example.test"}
+    inbound = {
+        "protocol": "trojan",
+        "port": 443,
+        "remark": "IPv6-Trojan",
+        "settings": "{}",
+        "stream_settings": json.dumps({
+            "network": "tcp",
+            "security": "tls",
+            "tlsSettings": {"serverName": "node.example.test"}
+        }),
     }
-    
-    link = build_trojan_link(
-        inbound=inbound,
-        client=client,
-        host="2001:db8:beef::99",
-        port=443,
-        display_name="IPv6-Trojan-Test",
-        settings={},
-        stream_settings=stream_settings,
-        network="tcp",
-        security="tls"
-    )
-    
+    client = {"password": "mock_trojan_password", "email": "trojan_user"}
+
+    link = get_client_links(inbound, client, "2001:db8:beef::99")[0]
+
     assert "@[2001:db8:beef::99]:443" in link
     assert "trojan://" in link
 
 
 def test_shadowsocks_link_generation_ipv6():
-    inbound = {"protocol": "shadowsocks", "port": 8388}
-    client = {"password": "mock_ss_password"}
-    settings = {"method": "aes-256-gcm"}
-    
-    link = build_shadowsocks_link(
-        inbound=inbound,
-        client=client,
-        host="2001:db8:1000::1",
-        port=8388,
-        display_name="IPv6-SS-Test",
-        settings=settings
-    )
-    
+    inbound = {
+        "protocol": "shadowsocks",
+        "port": 8388,
+        "remark": "IPv6-SS",
+        "settings": json.dumps({"method": "aes-256-gcm"}),
+        "stream_settings": "{}",
+    }
+    client = {"password": "mock_ss_password", "email": "ss_user"}
+
+    link = get_client_links(inbound, client, "2001:db8:1000::1")[0]
+
     assert "@[2001:db8:1000::1]:8388" in link
     assert "ss://" in link
 
@@ -161,34 +137,28 @@ def test_firewall_tool_selection():
 
 
 def test_vmess_link_generation_ipv6():
-    inbound = {"protocol": "vmess", "port": 443}
-    client = {"id": "00000000-0000-0000-0000-000000000042", "email": "vmess_user@example.test"}
     stream_settings = {
         "network": "ws",
         "security": "tls",
         "tlsSettings": {"serverName": "node.example.test"},
         "wsSettings": {"path": "/vmess-ws"}
     }
-    
-    link = build_vmess_link(
-        inbound=inbound,
-        client=client,
-        host="2001:db8:1000::1",
-        port=443,
-        display_name="IPv6-VMess-Test",
-        settings={},
-        stream_settings=stream_settings,
-        network="ws",
-        security="tls",
-        security_cipher="auto",
-        alter_id=0
-    )
-    
+    inbound = {
+        "protocol": "vmess",
+        "port": 443,
+        "remark": "IPv6-VMess",
+        "settings": json.dumps({"clients": [{"email": "vmess_user@example.test", "alterId": 0, "security": "auto"}]}),
+        "stream_settings": json.dumps(stream_settings),
+    }
+    client = {"id": "00000000-0000-0000-0000-000000000042", "email": "vmess_user@example.test"}
+
+    link = get_client_links(inbound, client, "2001:db8:1000::1")[0]
+
     assert link.startswith("vmess://")
     b64_payload = link.replace("vmess://", "")
     decoded_json = json.loads(base64.b64decode(b64_payload + "==").decode("utf-8"))
     assert decoded_json["add"] == "2001:db8:1000::1"
-    assert decoded_json["port"] == 443
+    assert int(decoded_json["port"]) == 443
     assert decoded_json["tls"] == "tls"
     assert decoded_json["net"] == "ws"
 

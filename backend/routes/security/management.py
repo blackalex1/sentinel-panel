@@ -7,6 +7,7 @@ from sqlalchemy import func
 
 from backend.auth import check_auth, decoy_response
 from backend.database import db_session
+from backend.infra.i18n import t, get_lang
 from backend.models import ClientStats, Inbound, ClientTrafficDaily
 from backend.sentinel_core_bridge import (
     get_in_memory_core_logs,
@@ -59,7 +60,7 @@ async def client_by_connection(
             if found_email:
                 return {"success": True, "email": found_email, "source": "xray", "client_ip": found_ip}
 
-    return {"success": False, "msg": "Client not found in in-memory logs"}
+    return {"success": False, "msg": t("security_client_not_found_in_logs", lang=get_lang(request), category="backend")}
 
 @router.get("/api/security/search-client")
 async def search_client(request: Request, key: str = Query("")):
@@ -142,17 +143,14 @@ async def search_client(request: Request, key: str = Query("")):
                 
     if found_clients or not key or not key.strip():
         return {"success": True, "clients": found_clients}
-    return {"success": False, "msg": "Client not found"}
+    return {"success": False, "msg": t("client_not_found", lang=get_lang(request), category="backend")}
 
 @router.post("/api/security/disable-client")
 async def disable_client(request: Request, email: str = Form(...)):
     if not check_auth(request):
         return decoy_response()
-        
-    from backend.cores.xray import restart_xray, remove_client_api
-    from backend.cores.hysteria import restart_hysteria, kick_client_hysteria_api
-    from backend.cores.singbox.service import restart_singbox, kick_singbox_user
     
+    lang = get_lang(request)
     client_exists = False
     disabled_count = 0
     with db_session() as session:
@@ -164,7 +162,7 @@ async def disable_client(request: Request, email: str = Form(...)):
         for c in clients:
             if c.enable == 1:
                 c.enable = 0
-                c.block_reason = "IPS Auto-blocked"
+                c.block_reason = t("security_ips_auto_blocked_reason", lang=lang, category="backend")
                 ib_id = c.inbound_id
                 
                 inbound = session.query(Inbound).filter_by(id=ib_id).first()
@@ -179,27 +177,17 @@ async def disable_client(request: Request, email: str = Form(...)):
                         inbound.settings = json.dumps(ib_settings)
                     except Exception as e:
                         logging.error(f"Error updating inbound settings JSON: {e}")
-                        
-                    if inbound.protocol == "hysteria2":
-                        try:
-                            kick_client_hysteria_api(ib_id, email)
-                        except Exception as e:
-                            logging.error(f"Failed to kick Hysteria2 client: {e}")
-                    else:
-                        try:
-                            remove_client_api(ib_id, email)
-                        except Exception as e:
-                            logging.error(f"Failed to remove Xray client: {e}")
-                            
-                    try:
-                        kick_singbox_user(email)
-                    except Exception as e:
-                        logging.error(f"Failed to kick Sing-box user: {e}")
-                            
+
                 disabled_count += 1
         session.commit()
         
     if disabled_count > 0:
+        try:
+            from backend.sentinel_core_bridge import kick_client
+            kick_client(email)
+        except Exception as e:
+            logging.error(f"Failed to kick client via sentinel-core: {e}")
+
         from backend.infra.service_restart import restart_services_background
         restart_services_background(delay=0.5)
 
@@ -211,16 +199,17 @@ async def disable_client(request: Request, email: str = Form(...)):
         except Exception:
             pass
             
-        return {"success": True, "msg": f"Client {email} blocked and active sessions terminated."}
+        return {"success": True, "msg": t("security_client_blocked_and_kicked", lang=lang, category="backend", email=email)}
     if client_exists:
-        return {"success": True, "msg": f"Client {email} is already blocked."}
-    return {"success": False, "msg": f"Client {email} not found."}
+        return {"success": True, "msg": t("security_client_already_blocked", lang=lang, category="backend", email=email)}
+    return {"success": False, "msg": t("security_client_not_found", lang=lang, category="backend", email=email)}
 
 @router.post("/api/security/enable-client")
 async def enable_client(request: Request, email: str = Form(...)):
     if not check_auth(request):
         return decoy_response()
         
+    lang = get_lang(request)
     from backend.cores.xray import restart_xray
     from backend.cores.hysteria import restart_hysteria
     from backend.cores.singbox.service import restart_singbox
@@ -267,10 +256,10 @@ async def enable_client(request: Request, email: str = Form(...)):
         except Exception:
             pass
             
-        return {"success": True, "msg": f"Client {email} successfully enabled and unblocked."}
+        return {"success": True, "msg": t("security_client_enabled_success", lang=lang, category="backend", email=email)}
     if client_exists:
-        return {"success": True, "msg": f"Client {email} is already active."}
-    return {"success": False, "msg": f"Client {email} not found."}
+        return {"success": True, "msg": t("security_client_already_active", lang=lang, category="backend", email=email)}
+    return {"success": False, "msg": t("security_client_not_found", lang=lang, category="backend", email=email)}
 
 @router.get("/api/security/top-traffic")
 async def get_top_traffic(request: Request, period: str = Query("today")):

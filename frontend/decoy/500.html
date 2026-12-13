@@ -1,0 +1,23 @@
+{% extends "_error_layout.html" %}
+{% block page_title %}500 Internal Server Error{% endblock %}
+{% block accent_theme %}rose{% endblock %}
+{% block badge_label %}HTTP 500 &bull; ORIGIN EXCEPTION{% endblock %}
+{% block status_tag %}ORIGIN RUNTIME // 500{% endblock %}
+{% block headline %}Internal Server Error{% endblock %}
+{% block lead %}An unexpected runtime condition interrupted processing on the origin cluster. Diagnostic telemetry has been captured automatically.{% endblock %}
+{% block illustration %}
+<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2" y="3" width="20" height="8" rx="2"/>
+    <rect x="2" y="13" width="20" height="8" rx="2"/>
+    <path d="M6 7h.01M6 17h.01"/>
+    <path d="m14 15 4 4m0-4-4 4"/>
+</svg>
+{% endblock %}
+{% block guidance_items %}
+<li>Wait a few seconds and retry the request; transient worker state recovers automatically.</li>
+<li>All edge PoPs remain operational while origin compute instances reconcile state.</li>
+<li>Reference ID <strong>{{ edge_ref }}</strong> has been logged for our on-call engineering team.</li>
+{% endblock %}
+{% block extra_actions %}
+<button type="button" class="btn btn-ghost" id="btn-retry-page">Retry Request</button>
+{% endblock %}

@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, Request
 from urllib.parse import urlparse
 
@@ -13,7 +14,7 @@ async def get_geo_info(request: Request):
     if not xray_facade.check_auth(request):
         return xray_facade.decoy_response()
     try:
-        info = get_geo_files_info()
+        info = await asyncio.to_thread(get_geo_files_info)
         return {"success": True, "obj": info}
     except Exception as e:
         return {"success": False, "msg": str(e)}
@@ -60,16 +61,18 @@ async def update_geo_files(request: Request):
         return xray_facade.decoy_response()
     lang = get_lang(request)
     try:
-        result = download_geo_files()
+        def _download_and_apply():
+            res = download_geo_files()
+            from backend.alerts.audit import log_action, get_actor_username
+            actor = get_actor_username(request)
+            log_action(actor, "update_geo_files",
+                       details=f"geoip:{res['geoip']}, geosite:{res['geosite']}")
+            if res["geoip"] or res["geosite"]:
+                # Перезапускаем Xray чтобы применить новые geo-файлы
+                restart_xray()
+            return res
 
-        from backend.alerts.audit import log_action, get_actor_username
-        actor = get_actor_username(request)
-        log_action(actor, "update_geo_files",
-                   details=f"geoip:{result['geoip']}, geosite:{result['geosite']}")
-
-        if result["geoip"] or result["geosite"]:
-            # Перезапускаем Xray чтобы применить новые geo-файлы
-            restart_xray()
+        result = await asyncio.to_thread(_download_and_apply)
 
         msg_parts = []
         if result["geoip"]:

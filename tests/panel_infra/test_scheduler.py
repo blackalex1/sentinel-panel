@@ -174,3 +174,13 @@ def test_daily_traffic_scheduler(client, monkeypatch):
     assert res_data["success"] is True
     assert len(res_data["obj"]) == 1
     assert res_data["obj"][0]["up"] == 1500
+
+
+def test_db_cleanup_maintenance_exports_clean_expired_shared_cache():
+    """Verify database exports clean_expired_shared_cache and maintenance runs cleanly."""
+    import backend.scheduler_jobs.maintenance as maint
+    from backend.database import clean_expired_shared_cache
+
+    assert callable(clean_expired_shared_cache)
+    maint._last_db_cleanup = 0
+    maint.run_db_cleanup_maintenance()

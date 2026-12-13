@@ -27,6 +27,7 @@ from .common import (
     log_info,
     log_success,
     log_warn,
+    ut,
 )
 
 
@@ -121,23 +122,23 @@ class NetworkManager:
 
         has_env = bool(self.allow_env and (self.configured_vpn_node or self.configured_proxy))
 
-        log_banner("🌐 НАСТРОЙКА СЕТИ И ПРОКСИ", "Выбор режима подключения к GitHub для загрузки")
+        log_banner(ut("net_banner_title"), ut("net_banner_sub"))
 
         if has_env:
             if self.configured_vpn_node:
                 node_name = self.configured_vpn_node.split("#")[-1] if "#" in self.configured_vpn_node else self.configured_vpn_node[:30]
                 proto = self.configured_vpn_node.split("://")[0]
-                print(f"  {CYAN}1){RESET} {GREEN}🟢 Прокси из .env:{RESET} {BOLD}{node_name}{RESET} ({proto}) [Рекомендуется / По умолчанию]")
+                print(f"  {CYAN}1){RESET} {GREEN}🟢 {ut('net_proxy_from_env')}{RESET} {BOLD}{node_name}{RESET} ({proto}) {ut('recommended_default')}")
             else:
-                print(f"  {CYAN}1){RESET} {GREEN}🟢 Прокси из .env:{RESET} {BOLD}{self.configured_proxy}{RESET} [Рекомендуется / По умолчанию]")
+                print(f"  {CYAN}1){RESET} {GREEN}🟢 {ut('net_proxy_from_env')}{RESET} {BOLD}{self.configured_proxy}{RESET} {ut('recommended_default')}")
 
-            print(f"  {CYAN}2){RESET} 🔄 Автоматический поиск рабочего VPN / Прокси (ротатор из списков)")
-            print(f"  {CYAN}3){RESET} 🌐 Прямое соединение к GitHub (с CDN-зеркалами)")
-            print(f"  {CYAN}4){RESET} 🔌 Ввести другой адрес прокси вручную\n")
+            print(f"  {CYAN}2){RESET} 🔄 {ut('net_opt_auto_rotator_search')}")
+            print(f"  {CYAN}3){RESET} 🌐 {ut('net_opt_direct_cdn')}")
+            print(f"  {CYAN}4){RESET} 🔌 {ut('net_opt_manual_proxy')}\n")
 
             while True:
                 try:
-                    raw_choice = input(f"  {BOLD}Выберите вариант [1-4]{RESET} (по умолчанию 1): ").strip()
+                    raw_choice = input(f"  {BOLD}{ut('prompt_choose_1_4')}{RESET} ({ut('default_word')} 1): ").strip()
                 except (EOFError, KeyboardInterrupt):
                     print("")
                     raw_choice = "1"
@@ -170,7 +171,7 @@ class NetworkManager:
                     self.no_proxy = False
                     while True:
                         try:
-                            p_input = input("  Введите URL прокси (например socks5://127.0.0.1:10808): ").strip()
+                            p_input = input(ut("net_enter_proxy_url")).strip()
                         except (EOFError, KeyboardInterrupt):
                             print("")
                             p_input = ""
@@ -178,16 +179,16 @@ class NetworkManager:
                         if re.match(r"^(http|https|socks4|socks5|socks5h)://", p_input, re.IGNORECASE):
                             self.custom_proxy = p_input
                             break
-                        log_warn("Неверный формат URL прокси. Повторите ввод.")
+                        log_warn(ut("net_invalid_proxy_url"))
                     break
         else:
-            print(f"  {CYAN}1){RESET} {GREEN}🟢 Автоматический VPN / Прокси ротатор{RESET} [Рекомендуется / По умолчанию]")
-            print(f"  {CYAN}2){RESET} 🌐 Прямое соединение к GitHub (с авто-фолбэком на CDN)")
-            print(f"  {CYAN}3){RESET} 🔌 Ввести адрес HTTP / SOCKS5 прокси вручную\n")
+            print(f"  {CYAN}1){RESET} {GREEN}🟢 {ut('net_opt_auto_rotator')}{RESET} {ut('recommended_default')}")
+            print(f"  {CYAN}2){RESET} 🌐 {ut('net_opt_direct_fallback')}")
+            print(f"  {CYAN}3){RESET} 🔌 {ut('net_opt_manual_http_socks')}\n")
 
             while True:
                 try:
-                    raw_choice = input(f"  {BOLD}Выберите вариант [1-3]{RESET} (по умолчанию 1): ").strip()
+                    raw_choice = input(f"  {BOLD}{ut('prompt_choose_1_3')}{RESET} ({ut('default_word')} 1): ").strip()
                 except (EOFError, KeyboardInterrupt):
                     print("")
                     raw_choice = "1"
@@ -207,7 +208,7 @@ class NetworkManager:
                     self.no_proxy = False
                     while True:
                         try:
-                            p_input = input("  Введите URL прокси (например socks5://127.0.0.1:10808): ").strip()
+                            p_input = input(ut("net_enter_proxy_url")).strip()
                         except (EOFError, KeyboardInterrupt):
                             print("")
                             p_input = ""
@@ -215,7 +216,7 @@ class NetworkManager:
                         if re.match(r"^(http|https|socks4|socks5|socks5h)://", p_input, re.IGNORECASE):
                             self.custom_proxy = p_input
                             break
-                        log_warn("Неверный формат URL прокси. Повторите ввод.")
+                        log_warn(ut("net_invalid_proxy_url"))
                     break
 
     def _ensure_rotator_prerequisites(self) -> bool:
@@ -234,104 +235,106 @@ class NetworkManager:
         exe_ext = ".exe" if is_win else ""
 
         lib_names = [f"libsentinel-core{lib_ext}", f"sentinel-core{lib_ext}"]
+        cli_names = [f"sentinel-core{exe_ext}"]
         lib_exists = any(os.path.isfile(os.path.join(bin_dir, n)) for n in lib_names)
+        cli_exists = any(os.path.isfile(os.path.join(bin_dir, n)) for n in cli_names)
 
         engine_names = [f"sing-box{exe_ext}", f"singbox{exe_ext}", f"xray{exe_ext}"]
         engine_exists = any(os.path.isfile(os.path.join(bin_dir, n)) for n in engine_names)
 
-        if lib_exists and engine_exists:
+        if lib_exists and cli_exists and engine_exists:
             return True
 
-        log_info("Для работы VPN-ротатора выполняется быстрая подготовка компонентов...")
+        log_info(ut("net_rotator_prep"))
 
-        # 1. Download libsentinel-core if missing
-        if not lib_exists:
+        # 1. Download libsentinel-core + CLI if missing
+        if not lib_exists or not cli_exists:
             try:
                 from .sentinel_core import SentinelCoreManager
                 core_mgr = SentinelCoreManager(bin_dir=bin_dir, proxy_url=None, auto_mode=True)
                 _, _, latest_tag = core_mgr.fetch_releases()
                 tag_to_use = latest_tag or "latest"
-                log_info(f"Загрузка ядра Sentinel-Core ({tag_to_use}) для VPN-ротатора...")
+                log_info(ut("net_rotator_dl_core", tag=tag_to_use))
                 core_mgr.download_core(tag_to_use)
             except Exception as e:
-                log_warn(f"Не удалось автоматически загрузить ядро Sentinel-Core: {e}")
+                log_warn(ut("net_rotator_dl_core_err", error=e))
 
         # 2. Download sing-box if missing
         if not engine_exists and self._engine_manager_factory is not None:
             try:
                 engine_mgr = self._engine_manager_factory(bin_dir=bin_dir, proxy_url=None, auto_mode=True)
-                log_info("Загрузка движка Sing-box для VPN-ротатора...")
+                log_info(ut("net_rotator_dl_sb"))
                 engine_mgr.download_singbox()
             except Exception as e:
-                log_warn(f"Не удалось автоматически загрузить Sing-box: {e}")
+                log_warn(ut("net_rotator_dl_sb_err", error=e))
 
         # Re-check presence
-        lib_ok = any(os.path.isfile(os.path.join(bin_dir, n)) for n in lib_names)
+        cli_ok = any(os.path.isfile(os.path.join(bin_dir, n)) for n in cli_names)
         engine_ok = any(os.path.isfile(os.path.join(bin_dir, n)) for n in engine_names)
 
-        if not (lib_ok and engine_ok):
-            log_warn("Ядра Sing-box / Sentinel-Core отсутствуют. Переключение на прямое подключение (CDN-зеркала)...")
+        if not (cli_ok and engine_ok):
+            log_warn(ut("net_rotator_missing_cores"))
             return False
 
         return True
 
+    def _resolve_rotator_paths(self) -> tuple[str, str, str]:
+        bot_dir = os.path.join(self.project_dir, "bot")
+        if os.path.isdir(bot_dir) and os.path.isfile(os.path.join(bot_dir, "main.py")):
+            bin_dir = os.path.join(bot_dir, "bin")
+            cache_file = os.path.join(bot_dir, "config", "cached_vpn_nodes.json")
+        else:
+            bin_dir = os.path.join(self.project_dir, "bin")
+            cache_file = os.path.join(self.project_dir, "config", "cached_vpn_nodes.json")
+        exe_ext = ".exe" if sys.platform == "win32" else ""
+        cli_bin = os.path.join(bin_dir, f"sentinel-core{exe_ext}")
+        return cli_bin, bin_dir, cache_file
+
     def setup_network(self) -> Optional[str]:
-        """Activates chosen proxy mode or starts automated rotator."""
+        """Activates chosen proxy mode or starts automated Go rotator daemon."""
         if self.no_proxy:
-            log_info("Используется прямое сетевое подключение к GitHub (с CDN-зеркалами при блокировке).")
+            log_info(ut("net_using_direct"))
             return None
 
         if self.custom_proxy:
             self.active_proxy_url = self.custom_proxy
-            log_info(f"Используется указанный прокси: {BOLD}{self.active_proxy_url}{RESET}")
+            log_info(f"{ut('net_using_proxy')} {BOLD}{self.active_proxy_url}{RESET}")
             return self.active_proxy_url
 
         if not self.use_rotator:
             return None
 
-        # Check and ensure prerequisites (Sentinel-Core and Sing-box)
         if not self._ensure_rotator_prerequisites():
             self.use_rotator = False
             self.no_proxy = True
-            log_info("Используется прямое сетевое подключение к GitHub (с CDN-зеркалами при блокировке).")
+            log_info(ut("net_using_direct"))
             return None
 
-        rotator_candidates = [
-            os.path.join(os.path.dirname(__file__), "proxy_rotator.py"),
-            os.path.join(self.project_dir, "updater", "core", "proxy_rotator.py"),
-            os.path.join(self.project_dir, "bot", "core", "proxy_rotator.py"),
-            os.path.join(self.project_dir, "backend", "proxy_rotator.py"),
-        ]
-        rotator_py = next((p for p in rotator_candidates if os.path.isfile(p)), None)
-
-        if not rotator_py:
-            log_info("Скрипт proxy_rotator.py не найден. Используются CDN-зеркала GitHub.")
+        cli_bin, bin_dir, cache_file = self._resolve_rotator_paths()
+        if not os.path.isfile(cli_bin):
+            log_info(ut("net_rotator_missing_script"))
             return None
 
         if self.allow_env and self.configured_vpn_node:
             node_label = self.configured_vpn_node.split("#")[-1] if "#" in self.configured_vpn_node else self.configured_vpn_node[:30]
-            log_info(f"Запуск локального Sing-box туннеля для ноды {BOLD}{node_label}{RESET}...")
+            log_info(f"{ut('net_rotator_start_tunnel')} {BOLD}{node_label}{RESET}...")
         else:
-            log_info("Запуск Sentinel Proxy Rotator для поиска рабочего VPN из списков...")
+            log_info(ut("net_rotator_searching"))
 
         self.cleanup()
 
-        # Find python binary
-        py_bin = sys.executable
-        for venv_cand in [
-            os.path.join(self.project_dir, "backend", "venv", "bin", "python"),
-            os.path.join(self.project_dir, "bot", "venv", "bin", "python"),
-            os.path.join(self.project_dir, ".venv", "bin", "python"),
-        ]:
-            if os.path.isfile(venv_cand):
-                py_bin = venv_cand
-                break
-
-        cmd = [py_bin, "-u", rotator_py]
+        cmd = [
+            cli_bin, "rotator",
+            "--bin-dir", bin_dir,
+            "--cache-file", cache_file,
+            "--port", "10818",
+            "--target-host", "cp.cloudflare.com",
+            "--daemon",
+        ]
         if self.allow_env and self.configured_vpn_node:
-            cmd.extend(["--node", self.configured_vpn_node, "--port", "10818", "--target-host", "cp.cloudflare.com"])
+            cmd.extend(["--node", self.configured_vpn_node])
         else:
-            cmd.extend(["--find-and-start", "--port", "10818", "--target-host", "cp.cloudflare.com"])
+            cmd.append("--find-and-start")
 
         try:
             extra_kwargs = {}
@@ -345,12 +348,13 @@ class NetworkManager:
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
-                **extra_kwargs
+                **extra_kwargs,
             )
         except Exception as e:
-            log_warn(f"Не удалось запустить процесс ротатора: {e}")
+            log_warn(ut("net_rotator_spawn_err", error=e))
             return None
 
+        import json
         start_time = time.time()
         timeout = 75.0
 
@@ -358,31 +362,36 @@ class NetworkManager:
             line = self.rotator_proc.stdout.readline() if self.rotator_proc.stdout else ""
             if line:
                 line_str = line.strip()
-                if "PROXY_READY:" in line_str:
-                    self.active_proxy_url = line_str.split("PROXY_READY:", 1)[1].strip()
-                    log_success(f"VPN-туннель успешно поднят на {BOLD}{self.active_proxy_url}{RESET}!")
+                try:
+                    parsed = json.loads(line_str) if line_str.startswith("{") else None
+                except Exception:
+                    parsed = None
+                if isinstance(parsed, dict) and parsed.get("success") and parsed.get("proxyUrl"):
+                    self.active_proxy_url = str(parsed["proxyUrl"])
+                    log_success(f"{ut('net_rotator_ready')} {BOLD}{self.active_proxy_url}{RESET}!")
 
                     def _drain_rotator():
                         try:
                             if self.rotator_proc and self.rotator_proc.stdout:
-                                for _ in iter(self.rotator_proc.stdout.readline, ''):
+                                for _ in iter(self.rotator_proc.stdout.readline, ""):
                                     pass
                         except Exception:
                             pass
 
-                    drain_thread = threading.Thread(target=_drain_rotator, daemon=True)
-                    drain_thread.start()
+                    threading.Thread(target=_drain_rotator, daemon=True).start()
                     return self.active_proxy_url
+                if isinstance(parsed, dict) and parsed.get("error"):
+                    log_warn(f"Go rotator error: {parsed.get('error')}")
                 elif line_str:
                     print(f"    {DARK_GRAY}{line_str}{RESET}", flush=True)
             elif self.rotator_proc.poll() is not None:
-                log_warn("Процесс ротатора завершился до установления соединения. Продолжение через зеркала...")
+                log_warn(ut("net_rotator_exited_early"))
                 self.cleanup()
                 return None
 
             time.sleep(0.05)
 
-        log_warn("Превышено время ожидания ответа от VPN-нод. Продолжение через зеркала...")
+        log_warn(ut("net_rotator_timeout"))
         self.cleanup()
         return None
 
@@ -399,30 +408,19 @@ class NetworkManager:
         return env
 
     def cleanup(self) -> None:
-        """Terminates background rotator processes and frees proxy ports."""
+        """Terminates background Go rotator daemon process gracefully."""
         proc = getattr(self, "rotator_proc", None)
         if proc:
             try:
                 self.rotator_proc = None
-                if sys.platform != "win32":
-                    try:
-                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                    except Exception:
-                        proc.kill()
-                else:
-                    proc.kill()
-                proc.wait(timeout=1.0)
+                proc.terminate()
+                proc.wait(timeout=2.5)
             except Exception:
-                pass
-
-        try:
-            if sys.platform != "win32":
-                subprocess.run(["pkill", "-9", "-f", "_failover_"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                subprocess.run(["pkill", "-9", "-f", "singbox_failover"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                subprocess.run(["pkill", "-9", "-f", "xray_failover"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                subprocess.run(["pkill", "-9", "-f", "proxy_rotator.py"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception:
-            pass
-
-        free_port(10818)
-        free_port(10819)
+                try:
+                    if sys.platform != "win32":
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    else:
+                        proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass

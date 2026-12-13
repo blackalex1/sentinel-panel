@@ -1,0 +1,82 @@
+<div class="modal" id="inbound-modal" style="z-index: 1050;" data-ui="inboundModal.root" data-ui-kind="modal">
+<div class="glass-card modal-card large-card">
+<div class="modal-header">
+<h2 data-i18n="inbound_modal_title" id="inbound-modal-title" data-ui="inboundModal.title" data-ui-kind="text"></h2>
+<button class="btn close-modal-btn" type="button"><i class="fa-solid fa-xmark"></i></button>
+</div>
+<div class="modal-body">
+<form id="inbound-form" novalidate data-ui="inboundModal.form" data-ui-kind="form">
+<!-- Dynamic Tabs Navigation Header (Driven by sentinel-core schema) -->
+<div class="modal-tabs" id="inbound-modal-tabs" data-ui="inboundModal.tabsContainer" data-ui-kind="container"></div>
+
+<!-- TAB PANELS CONTAINER -->
+<div id="inbound-form-tabs-container" data-ui="inboundModal.formTabsContainer" data-ui-kind="container">
+
+<div class="tab-panel active-panel" id="tab-panel-basic" data-ui="inboundModal.panelBasic" data-ui-kind="section">
+<div class="input-group">
+<label data-i18n="ib_label_remark" for="ib-remark"></label>
+<input id="ib-remark" placeholder="VLESS Reality" type="text" data-ui="inboundModal.remark" data-ui-kind="field" data-ui-control="text"/>
+</div>
+<div class="input-row">
+<div class="input-group">
+<label data-i18n="inbound_port" for="ib-port"></label>
+<div class="copy-input-group">
+<input id="ib-port" max="65535" min="0" placeholder="443" type="number" data-ui="inboundModal.port" data-ui-kind="field" data-ui-control="number"/>
+<button class="btn secondary-btn" data-i18n-title="ib_title_gen_port" id="ib-gen-port-btn" style="margin-left: 5px;" title="" type="button" data-ui="inboundModal.genPortBtn" data-ui-kind="action" data-ui-variant="secondary" data-ui-size="sm"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+</div>
+</div>
+<div class="input-group">
+<label data-i18n="ib_label_protocol" for="ib-protocol"></label>
+<select id="ib-protocol" data-ui="inboundModal.protocol" data-ui-kind="field" data-ui-control="select">
+<option value="vless">VLESS</option>
+<option value="vmess">VMess</option>
+<option value="trojan">Trojan</option>
+<option value="shadowsocks">Shadowsocks</option>
+<option value="wireguard">WireGuard</option>
+<option value="socks">SOCKS5</option>
+<option value="http">HTTP</option>
+<option value="dokodemo-door">Dokodemo-Door / Tunnel</option>
+<option value="tun">TUN</option>
+<option value="masque">MASQUE</option>
+<option value="hysteria">Hysteria (Xray)</option>
+<option value="hysteria2">Hysteria 2</option>
+</select>
+</div>
+<div class="input-group">
+<label data-i18n="ib_label_core" for="ib-core"></label>
+<select id="ib-core" data-ui="inboundModal.core" data-ui-kind="field" data-ui-control="select">
+<option value="xray">Xray-core</option>
+<option value="singbox">sing-box</option>
+<option value="hysteria">Hysteria 2</option>
+</select>
+</div>
+</div>
+<div class="input-row">
+<div class="input-group">
+<label data-i18n="ib_label_total" for="ib-total"></label>
+<input id="ib-total" min="0" type="number" value="0" data-ui="inboundModal.totalLimit" data-ui-kind="field" data-ui-control="number"/>
+</div>
+<div class="input-group">
+<label data-i18n="ib_label_expiry" for="ib-expiry-time"></label>
+<input id="ib-expiry-time" type="datetime-local" data-ui="inboundModal.expiryTime" data-ui-kind="field" data-ui-control="datetime"/>
+</div>
+</div>
+<div id="ib-basic-schema-extra" data-ui="inboundModal.basicExtraContainer" data-ui-kind="container"></div>
+</div>
+
+<!-- Dynamic Schema Tabs Container (Protocol, Stream/Transport, Security, Sniffing, and future core tabs) -->
+<div id="inbound-schema-panels" data-ui="inboundModal.schemaPanels" data-ui-kind="container"></div>
+
+<div class="tab-panel" id="tab-panel-advanced" style="display: none;" data-ui="inboundModal.panelAdvanced" data-ui-kind="section">
+<div class="input-group">
+<label data-i18n="ib_label_json_desc" for="ib-json-editor"></label>
+<textarea data-i18n-placeholder="ib_placeholder_json_loading" id="ib-json-editor" placeholder="" style="width: 100%; height: 350px; font-family: monospace; font-size: 13px; background: #0b0f19; color: #cbd5e1; border: 1px solid var(--border-color); border-radius: 8px; padding: 15px; resize: vertical; outline: none; transition: border-color 0.2s;" data-ui="inboundModal.jsonEditor" data-ui-kind="field" data-ui-control="code"></textarea>
+</div>
+</div>
+</div>
+<!-- Footer submit button -->
+<button class="btn primary-btn w-100" data-i18n="ib_btn_create" style="margin-top: 25px;" type="submit" data-ui="inboundModal.submitBtn" data-ui-kind="action" data-ui-variant="primary" data-ui-size="block"></button>
+</form>
+</div>
+</div>
+</div>

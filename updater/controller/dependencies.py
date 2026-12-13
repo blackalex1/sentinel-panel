@@ -19,6 +19,7 @@ from ..ui import (
     log_success,
     log_warn,
     run_command,
+    ut,
 )
 
 
@@ -38,7 +39,7 @@ class DependencyManager:
             py_bin = os.path.join(self.venv_dir, "Scripts", "python.exe")
 
         if not os.path.isfile(py_bin):
-            log_info(f"Создание виртуального окружения Python: {BOLD}{self.venv_dir}{RESET}...")
+            log_info(f"{ut('deps_creating_venv')} {BOLD}{self.venv_dir}{RESET}...")
             os.makedirs(os.path.dirname(self.venv_dir), exist_ok=True)
             run_command([sys.executable, "-m", "venv", self.venv_dir], cwd=self.project_dir, check=True, timeout=60.0)
 
@@ -56,12 +57,12 @@ class DependencyManager:
     def update_dependencies(self) -> bool:
         """Updates Python dependencies using uv (fast) or pip with timeout and failover."""
         if not os.path.isfile(self.requirements_path):
-            log_warn(f"Файл {self.requirements_path} не найден. Пропуск обновления зависимостей.")
+            log_warn(ut("deps_req_missing", path=self.requirements_path))
             return True
 
         py_bin = self._ensure_venv()
 
-        log_info("Обновление зависимостей Python (bot/requirements.txt)...")
+        log_info(ut("deps_updating"))
 
         env_dict: Dict[str, str] = {
             "UV_HTTP_TIMEOUT": "20",
@@ -92,7 +93,7 @@ class DependencyManager:
 
         if uv_bin:
             try:
-                log_info(f"Использование uv для ускоренной установки ({uv_bin})...")
+                log_info(ut("deps_using_uv", path=uv_bin))
                 uv_cmd = [
                     uv_bin, "pip", "install",
                     "--python", self.venv_dir,
@@ -106,10 +107,10 @@ class DependencyManager:
 
                 res = run_command(uv_cmd, cwd=self.project_dir, env=env_dict, check=False, timeout=90.0)
                 if res.returncode == 0:
-                    log_success("Зависимости Python успешно обновлены через uv!")
+                    log_success(ut("deps_uv_ok"))
                     return True
             except Exception:
-                log_warn("Переключение на стандартный pip...")
+                log_warn(ut("deps_fallback_pip"))
 
         # Fallback to pip
         pip_bin = os.path.join(self.venv_dir, "bin", "pip")
@@ -128,14 +129,14 @@ class DependencyManager:
 
             res = run_command(pip_args, cwd=self.project_dir, env=env_dict, check=False, timeout=120.0)
             if res.returncode == 0:
-                log_success("Зависимости Python успешно обновлены через pip!")
+                log_success(ut("deps_pip_ok"))
                 return True
         except Exception as e:
-            log_warn(f"Ошибка при установке через pip: {e}")
+            log_warn(ut("deps_pip_err", error=e))
 
         if self._verify_installed_packages(py_bin):
-            log_success("Используются текущие установленные зависимости (проверка импортов пройдена).")
+            log_success(ut("deps_existing_ok"))
             return True
 
-        log_error("Необходимые Python-пакеты не установлены и сеть недоступна.")
+        log_error(ut("deps_missing_no_net"))
         return False

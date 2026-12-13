@@ -23,19 +23,37 @@ def init_env_file():
         port = 15000 + secrets.randbelow(40001)
         secret_path = f"ui_{secrets.token_hex(6)}"
         api_token = secrets.token_hex(32)
+        jwt_secret = secrets.token_hex(32)
         
         # Генерация безопасных учетных данных для базы данных
         db_admin_password = generate_random_string(24)
         db_app_password = generate_random_string(24)
         
-        env_content = f"""# Настройки веб-панели
+        import json
+        _lang = os.environ.get("PANEL_LANG", "ru").strip().lower() or "ru"
+        _locale_file = BASE_DIR / "locales" / f"{_lang}.json"
+        if not _locale_file.is_file():
+            _locale_file = BASE_DIR / "locales" / "ru.json"
+        _loc_backend = {}
+        try:
+            if _locale_file.is_file():
+                _loc_backend = json.loads(_locale_file.read_text(encoding="utf-8")).get("backend", {})
+        except Exception:
+            _loc_backend = {}
+
+        def _cfg_t(key: str, default: str, **kw) -> str:
+            val = _loc_backend.get(key, default)
+            return val.format(**kw) if kw else val
+
+        env_content = f"""{_cfg_t("config_env_panel_comment", "# Web panel settings")}
 PANEL_PORT={port}
 PANEL_SECRET_PATH={secret_path}
 
-# Токен для интеграции с контроллером
+{_cfg_t("config_env_secrets_comment", "# Secret keys and tokens")}
+JWT_SECRET_KEY={jwt_secret}
 API_TOKEN={api_token}
 
-# Настройки СУБД PostgreSQL (Параметры безопасности)
+{_cfg_t("config_env_postgres_comment", "# PostgreSQL settings (Security parameters)")}
 POSTGRES_DB=sentinel_db
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD={db_admin_password}
@@ -43,7 +61,7 @@ POSTGRES_PASSWORD={db_admin_password}
 DB_APP_USER=sentinel_app
 DB_APP_PASSWORD={db_app_password}
 
-# Строки подключения к БД (Администратор DDL / Приложение DML)
+{_cfg_t("config_env_urls_comment", "# Database connection strings (Admin DDL / App DML)")}
 DATABASE_ADMIN_URL=postgresql://postgres:{db_admin_password}@127.0.0.1:5432/sentinel_db
 DATABASE_URL=postgresql://sentinel_app:{db_app_password}@127.0.0.1:5432/sentinel_db
 """
@@ -56,17 +74,34 @@ DATABASE_URL=postgresql://sentinel_app:{db_app_password}@127.0.0.1:5432/sentinel
             pass
         
         print("=" * 60)
-        print("  СГЕНЕРИРОВАНЫ СЛУЧАЙНЫЕ НАСТРОЙКИ ДЛЯ ПЕРВОГО ЗАПУСКА:")
-        print(f"  Порт панели:   {port}")
-        print(f"  Секретный путь: /{secret_path}/")
-        print(f"  API Токен бота: {api_token}")
-        print(f"  Конфигурационный файл .env создан в {ENV_FILE}")
+        print(_cfg_t("config_first_run_banner_title", "  RANDOM FIRST-RUN SETTINGS GENERATED:"))
+        print(_cfg_t("config_first_run_port", "  Panel port:    {port}", port=port))
+        print(_cfg_t("config_first_run_secret_path", "  Secret path:   /{secret_path}/", secret_path=secret_path))
+        print(_cfg_t("config_first_run_api_token", "  Bot API Token: {api_token}", api_token=api_token))
+        print(_cfg_t("config_first_run_saved", "  Configuration file .env created at {env_file}", env_file=ENV_FILE))
         print("=" * 60)
+        return
+
+    # Ensure existing .env persists stable JWT_SECRET_KEY and non-empty API_TOKEN
+    try:
+        existing_text = ENV_FILE.read_text(encoding="utf-8")
+        additions = []
+        if "JWT_SECRET_KEY=" not in existing_text:
+            additions.append(f"JWT_SECRET_KEY={secrets.token_hex(32)}")
+        if "API_TOKEN=" not in existing_text:
+            additions.append(f"API_TOKEN={secrets.token_hex(32)}")
+        if additions:
+            sep = "" if existing_text.endswith("\n") else "\n"
+            with open(ENV_FILE, "a", encoding="utf-8") as f:
+                f.write(sep + "\n".join(additions) + "\n")
+    except Exception:
+        pass
 
 
 
-# Инициализируем файл окружения перед загрузкой настроек
-init_env_file()
+# Инициализируем файл окружения перед загрузкой настроек (в тестах ENV_FILE задаётся через conftest)
+if "pytest" not in sys.modules:
+    init_env_file()
 
 class Settings(BaseSettings):
     PANEL_PORT: int = 2053
@@ -74,7 +109,7 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = secrets.token_hex(32)
     ADMIN_USERNAME: str | None = None
     ADMIN_PASSWORD: str | None = None
-    API_TOKEN: str = "default_api_token"
+    API_TOKEN: str = secrets.token_hex(32)
 
     # Маскировка (Сайты-заглушки)
     DECOY_TYPE: str = "none"  # none, static, proxy

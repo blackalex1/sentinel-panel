@@ -96,7 +96,10 @@ def test_schema_engine_specific_outbound_options():
 
     hy2_in = schema.get("protocols", {}).get("hysteria2", {})
     sniff_tabs = [t for t in hy2_in.get("tabDefinitions", []) if t.get("id") == "sniffing"]
-    assert len(sniff_tabs) == 1 and sniff_tabs[0].get("supportedEngines") == ["sing-box"]
+    assert len(sniff_tabs) == 1 and sniff_tabs[0].get("supportedEngines") == ["hysteria2", "sing-box"]
+    sniff_groups = {g.get("id"): g for g in sniff_tabs[0].get("groups", [])}
+    assert sniff_groups["sniffing_group"].get("supportedEngines") == ["sing-box"]
+    assert sniff_groups["hysteria_native_routing_group"].get("supportedEngines") == ["hysteria2"]
 
     hy2_ob = outbounds.get("hysteria2", {})
     hy2_fields = {
@@ -109,3 +112,66 @@ def test_schema_engine_specific_outbound_options():
     assert hy2_fields["upMbps"].get("supportedEngines") == ["hysteria2", "sing-box"]
     assert hy2_fields["downMbps"].get("supportedEngines") == ["hysteria2", "sing-box"]
     assert hy2_fields["pinnedPeerCertSha256"].get("supportedEngines") == ["xray-core", "hysteria2"]
+
+
+def test_singbox_1147_protocols_and_fields_schema():
+    """Verify full Sing-box 1.14.7 protocols and schema fields are exported via FFI."""
+    schema = get_capabilities_schema("ru")
+    in_protos = schema["protocols"]
+    out_protos = schema["outboundProtocols"]
+
+    for expected_in in (
+        "vless", "vmess", "trojan", "shadowsocks", "wireguard",
+        "tuic", "shadowtls", "anytls", "mixed", "naive",
+        "direct", "redirect", "tproxy", "hysteria1", "hysteria2", "tun",
+    ):
+        assert expected_in in in_protos, f"Missing inbound protocol {expected_in}"
+
+    for expected_out in (
+        "vless", "vmess", "trojan", "shadowsocks", "wireguard",
+        "tuic", "shadowtls", "anytls", "naive", "hysteria1", "hysteria2",
+    ):
+        assert expected_out in out_protos, f"Missing outbound protocol {expected_out}"
+
+    def _collect_targets(cap):
+        found = set()
+        for tab in cap.get("tabDefinitions") or []:
+            for grp in tab.get("groups") or []:
+                for fld in grp.get("fields") or []:
+                    if fld.get("targetField"):
+                        found.add(fld["targetField"])
+        return found
+
+    vless_in_targets = _collect_targets(in_protos["vless"])
+    assert "settings.detour" in vless_in_targets
+    assert "settings.multiplex.enabled" in vless_in_targets
+    assert "settings.multiplex.brutal.enabled" in vless_in_targets
+    assert "streamSettings.tlsSettings.acme.domains" in vless_in_targets
+    assert "streamSettings.tlsSettings.clientAuthentication" in vless_in_targets
+
+    trojan_in_targets = _collect_targets(in_protos["trojan"])
+    assert "settings.fallback" in trojan_in_targets
+    assert "settings.fallback_for_alpn" in trojan_in_targets
+
+    vless_out_targets = _collect_targets(out_protos["vless"])
+    for key in (
+        "detour", "multiplexProtocol", "muxBrutal", "disableSni",
+        "tlsFragment", "tlsRecordFragment", "certificatePublicKeySha256",
+        "echQueryServerName",
+    ):
+        assert key in vless_out_targets, f"Missing outbound field {key} in VLESS"
+
+    vmess_out_targets = _collect_targets(out_protos["vmess"])
+    assert "globalPadding" in vmess_out_targets
+    assert "authenticatedLength" in vmess_out_targets
+
+    wg_out_targets = _collect_targets(out_protos["wireguard"])
+    assert "workers" in wg_out_targets
+    assert "system" in wg_out_targets
+
+    hy2_out_targets = _collect_targets(out_protos["hysteria2"])
+    for key in (
+        "hopIntervalMax", "bbrProfile", "brutalDebug",
+        "disableChromeParrot", "quicMaxIdleTimeout", "quicKeepAlivePeriod",
+    ):
+        assert key in hy2_out_targets, f"Missing Hysteria2 field {key}"

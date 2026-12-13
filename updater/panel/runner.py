@@ -26,6 +26,7 @@ from ..ui import (
     log_success,
     log_warn,
     run_command,
+    ut,
 )
 from ..core.git import GitManager
 from ..core.network import NetworkManager
@@ -64,7 +65,7 @@ class PanelRunner:
         check_root()
         os.chdir(self.project_dir)
 
-        log_banner("🔄 ОБНОВЛЕНИЕ SENTINEL PANEL", "Автоматизированный модульный установщик")
+        log_banner(ut("panel_banner_title"), ut("runner_banner_sub"))
 
         # Display current git revision info
         try:
@@ -75,14 +76,14 @@ class PanelRunner:
                 text=True,
             )
             if head_proc.returncode == 0 and head_proc.stdout.strip():
-                print(f"  📌 Текущая ревизия панели: {BOLD}{head_proc.stdout.strip()}{RESET}\n")
+                print(f"  📌 {ut('panel_rev_label')} {BOLD}{head_proc.stdout.strip()}{RESET}\n")
         except Exception:
             pass
 
         total_steps = 5
 
         # Step 1: Git Codebase Sync
-        log_step(1, total_steps, "Синхронизация кодовой базы Git")
+        log_step(1, total_steps, ut("step_git_sync"))
         git_mgr = GitManager(
             project_dir=self.project_dir,
             repo_url="https://github.com/blackalex1/sentinel-panel.git",
@@ -93,7 +94,7 @@ class PanelRunner:
         new_head_env = os.getenv("SENTINEL_NEW_HEAD")
 
         if old_head_env and new_head_env and old_head_env != new_head_env:
-            log_success(f"Кодовая база обновлена: {BOLD}{old_head_env[:7]} → {new_head_env[:7]}{RESET}")
+            log_success(f"{ut('git_updated_range')} {BOLD}{old_head_env[:7]} → {new_head_env[:7]}{RESET}")
             git_mgr.display_changelog(from_commit=old_head_env, to_commit=new_head_env)
         elif not self.skip_git and not self.bootstrapped:
             updated = git_mgr.update_codebase(silent_if_uptodate=False)
@@ -116,7 +117,7 @@ class PanelRunner:
                     ).stdout.strip()
 
                 if updater_diff:
-                    log_info("Обнаружены изменения в самом скрипте обновления. Перезапуск...")
+                    log_info(ut("runner_self_updated"))
                     os.environ["BOOTSTRAPPED"] = "1"
                     pass_args = [a for a in sys.argv[1:] if a not in ("--bootstrapped", "")]
                     update_sh = os.path.join(self.project_dir, "update.sh")
@@ -128,13 +129,13 @@ class PanelRunner:
                         new_argv = [sys.executable, "-m", "updater.main", "--bootstrapped"] + pass_args
                         os.execv(sys.executable, new_argv)
                 else:
-                    log_success("Кодовая база приложения обновлена. Продолжение процесса...")
+                    log_success(ut("runner_code_updated"))
         else:
-            log_success("Кодовая база актуальна (Up to date).")
+            log_success(ut("runner_code_uptodate"))
             git_mgr.display_changelog(max_commits=3)
 
         # Step 2: Network & Proxy Setup
-        log_step(2, total_steps, "Настройка сетевого подключения и прокси")
+        log_step(2, total_steps, ut("step_network"))
         network_mgr = NetworkManager(
             project_dir=self.project_dir,
             proxy_arg=self.proxy_arg,
@@ -144,7 +145,7 @@ class PanelRunner:
         )
 
         def _cleanup_signal(signum, frame):
-            print(f"\n  {YELLOW}Прерывание процесса. Очистка ресурсов...{RESET}")
+            print(f"\n  {YELLOW}{ut('runner_interrupt')}{RESET}")
             network_mgr.cleanup()
             sys.exit(130)
 
@@ -157,7 +158,7 @@ class PanelRunner:
             active_proxy = network_mgr.setup_network()
 
             # Step 3: Sentinel-Core Binaries & Libraries
-            log_step(3, total_steps, "Компоненты ядра Sentinel-Core")
+            log_step(3, total_steps, ut("step_core"))
             bin_dir = os.path.join(self.project_dir, "bin")
             core_mgr = SentinelCoreManager(
                 bin_dir=bin_dir,
@@ -175,50 +176,50 @@ class PanelRunner:
                 sb_bin = os.path.join(bin_dir, "sing-box")
                 xray_bin = os.path.join(bin_dir, "xray")
                 if not os.path.isfile(sb_bin) and not os.path.isfile(sb_bin + ".exe") or not os.path.isfile(xray_bin) and not os.path.isfile(xray_bin + ".exe"):
-                    log_info("Проверка и загрузка базовых proxy-движков...")
+                    log_info(ut("panel_checking_engines"))
                     proxy_cmd = ["bash", fetch_proxy_sh, bin_dir, "--auto"]
                     if active_proxy:
                         proxy_cmd.extend(["--proxy", active_proxy])
                     try:
                         subprocess.run(proxy_cmd, timeout=120)
                     except Exception as e:
-                        log_warn(f"Не удалось автоматически загрузить proxy-движки: {e}")
+                        log_warn(ut("panel_engines_warn", error=e))
 
             # Step 4: Docker Containers Build & Restart
             docker_mgr = DockerManager(project_dir=self.project_dir, proxy_url=active_proxy)
             if not self.skip_docker:
-                log_step(4, total_steps, "Сборка и перезапуск Docker Compose")
+                log_step(4, total_steps, ut("step_docker"))
                 docker_ok = docker_mgr.rebuild_and_restart()
                 if not docker_ok:
-                    log_error("Сборка контейнеров Docker не удалась.")
+                    log_error(ut("panel_docker_fail"))
                     return 1
             else:
-                log_step(4, total_steps, "Docker Compose (пропущено)")
+                log_step(4, total_steps, ut("step_docker_skipped"))
 
             # Step 5: Systemd Service Registration & Restart
-            log_step(5, total_steps, "Служба systemd панели")
+            log_step(5, total_steps, ut("step_service_panel"))
             service_mgr = ServiceManager(project_dir=self.project_dir)
             service_mgr.register_and_restart_service()
 
             # Success Banner
             log_banner(
-                "✅ ОБНОВЛЕНИЕ ПАНЕЛИ УСПЕШНО ЗАВЕРШЕНО!",
-                "Все компоненты, ядро и контейнеры панели обновлены и запущены",
+                ut("panel_done_title"),
+                ut("panel_done_sub"),
             )
 
             # Explicitly shut down VPN/Sing-box rotator tunnel and free ports before long-running log stream
             network_mgr.cleanup()
 
             if sys.stdin.isatty() and not self.auto_mode and not self.skip_docker:
-                print(f"  {CYAN}📡 Подключение к живому потоку логов ({BOLD}docker compose logs -f{RESET}{CYAN})...{RESET}")
-                print(f"  {YELLOW}(Нажмите Ctrl+C для выхода из режима логов){RESET}\n")
+                print(f"  {CYAN}📡 {ut('logs_connecting')} ({BOLD}docker compose logs -f{RESET}{CYAN})...{RESET}")
+                print(f"  {YELLOW}{ut('logs_ctrlc_hint')}{RESET}\n")
                 docker_mgr.stream_live_logs()
-                print(f"\n  {GREEN}✔{RESET} Просмотр логов завершен. Панель работает в фоне.\n")
+                print(f"\n  {GREEN}✔{RESET} {ut('panel_logs_done')}\n")
 
             return 0
 
         except Exception as e:
-            log_error(f"Критическая ошибка при обновлении панели: {e}")
+            log_error(ut("panel_crit_err", error=e))
             return 1
         finally:
             network_mgr.cleanup()

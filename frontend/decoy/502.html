@@ -1,0 +1,22 @@
+{% extends "_error_layout.html" %}
+{% block page_title %}502 Bad Gateway{% endblock %}
+{% block accent_theme %}amber{% endblock %}
+{% block badge_label %}HTTP 502 &bull; UPSTREAM GATEWAY{% endblock %}
+{% block status_tag %}UPSTREAM MESH // 502{% endblock %}
+{% block headline %}Upstream Gateway Unreachable{% endblock %}
+{% block lead %}The edge gateway established your connection, but the upstream origin node returned an invalid or incomplete response.{% endblock %}
+{% block illustration %}
+<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+    <path d="m15 3 6 6"/>
+    <path d="m21 3-6 6"/>
+</svg>
+{% endblock %}
+{% block guidance_items %}
+<li>An upstream microservice may be completing a rolling restart or zero-downtime deployment.</li>
+<li>Retry your request shortly as BGP health checks route traffic to healthy standby replicas.</li>
+<li>If the outage persists beyond 60 seconds, notify engineering with Reference ID <strong>{{ edge_ref }}</strong>.</li>
+{% endblock %}
+{% block extra_actions %}
+<button type="button" class="btn btn-ghost" id="btn-retry-page">Retry Request</button>
+{% endblock %}

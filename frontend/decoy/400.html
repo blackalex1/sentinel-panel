@@ -1,0 +1,19 @@
+{% extends "_error_layout.html" %}
+{% block page_title %}400 Bad Request{% endblock %}
+{% block accent_theme %}amber{% endblock %}
+{% block badge_label %}HTTP 400 &bull; MALFORMED REQUEST{% endblock %}
+{% block status_tag %}GATEWAY VALIDATION // 400{% endblock %}
+{% block headline %}Malformed Request Syntax{% endblock %}
+{% block lead %}The edge gateway could not parse the incoming HTTP request due to invalid headers, query encoding, or payload framing.{% endblock %}
+{% block illustration %}
+<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+    <line x1="12" y1="9" x2="12" y2="13"/>
+    <line x1="12" y1="17" x2="12.01" y2="17"/>
+</svg>
+{% endblock %}
+{% block guidance_items %}
+<li>Verify that URL query parameters and special characters are properly percent-encoded.</li>
+<li>Clear oversized or stale session cookies for this domain and reload the page.</li>
+<li>Ensure API payloads conform to valid UTF-8 JSON formatting and Content-Length headers.</li>
+{% endblock %}

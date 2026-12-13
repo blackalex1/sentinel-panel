@@ -4,75 +4,74 @@ import { t } from "../../i18n.js";
 import {
     activeInboundProtocol,
     editModeClientEmail,
-    setEditModeEmail
+    setEditModeEmail,
 } from "./state.js";
+import { ui } from "../../../facade/index.js";
 
 export function openEditClientModal(inboundId, clientData) {
     setEditModeEmail(clientData.email);
-    document.getElementById("client-ib-id").value = inboundId;
-    document.getElementById("c-email").value = clientData.email;
-    document.getElementById("c-email").disabled = false;
-    
-    document.getElementById("c-uuid").value = clientData.id || clientData.password || clientData.client_uuid_or_pwd || "";
-    document.getElementById("c-limit-gb").value = clientData.totalGB || 0;
-    
+    ui.setValue("clientModal.inboundId", inboundId);
+    ui.setValue("clientModal.email", clientData.email);
+    ui.setDisabled("clientModal.email", false);
+
+    ui.setValue("clientModal.uuid", clientData.id || clientData.password || clientData.client_uuid_or_pwd || "");
+    ui.setValue("clientModal.limitGb", clientData.totalGB || 0);
+
     let daysRemaining = 0;
     if (clientData.expiryTime > 0) {
         const nowSec = Math.floor(Date.now() / 1000);
         const diffSec = clientData.expiryTime - nowSec;
         daysRemaining = Math.max(0, Math.ceil(diffSec / 86400));
     }
-    document.getElementById("c-expiry-days").value = daysRemaining;
-    document.getElementById("c-limit-ip").value = clientData.limitIp || 0;
-    document.getElementById("c-allowed-ips").value = clientData.allowedIps || clientData.allowed_ips || "";
-    document.getElementById("c-enable").checked = clientData.enable;
-    
-    const flowGroup = document.getElementById("client-flow-group");
-    const vmessGroup = document.getElementById("client-vmess-group");
-    
-    flowGroup.style.display = (activeInboundProtocol === "vless") ? "block" : "none";
-    vmessGroup.style.display = (activeInboundProtocol === "vmess") ? "block" : "none";
-    
-    if (flowGroup.style.display === "block") {
-        document.getElementById("c-flow").value = clientData.flow || "";
+    ui.setValue("clientModal.expiryDays", daysRemaining);
+    ui.setValue("clientModal.limitIp", clientData.limitIp || 0);
+    ui.setValue("clientModal.allowedIps", clientData.allowedIps || clientData.allowed_ips || "");
+    ui.setValue("clientModal.enable", clientData.enable);
+
+    const isVless = activeInboundProtocol === "vless";
+    const isVmess = activeInboundProtocol === "vmess";
+    ui.setVisible("clientModal.flowGroup", isVless, { display: "flex" });
+    ui.setVisible("clientModal.vmessGroup", isVmess, { display: "block" });
+
+    if (isVless) {
+        ui.setValue("clientModal.flow", clientData.flow || "");
     }
-    if (vmessGroup.style.display === "block") {
-        document.getElementById("c-alter-id").value = clientData.alterId || 0;
-        document.getElementById("c-security").value = clientData.security || "auto";
+    if (isVmess) {
+        ui.setValue("clientModal.alterId", clientData.alterId || 0);
+        ui.setValue("clientModal.security", clientData.security || "auto");
     }
-    
-    document.getElementById("client-modal-title").innerText = t("client_edit_title", "Редактирование клиента");
-    document.getElementById("client-modal").classList.add("active");
+
+    ui.setText("clientModal.title", t("client_edit_title", "Редактирование клиента"));
+    ui.openModal("clientModal.root");
 }
 
 export async function handleClientFormSubmit(e, loadInboundsCallback) {
     e.preventDefault();
-    const ibId = parseInt(document.getElementById("client-ib-id").value);
-    const email = document.getElementById("c-email").value;
-    const uuid = document.getElementById("c-uuid").value;
-    
-    if (!email || !email.trim()) {
+    const ibId = parseInt(ui.getValue("clientModal.inboundId"), 10);
+    const email = String(ui.getValue("clientModal.email") || "");
+    const uuid = String(ui.getValue("clientModal.uuid") || "");
+
+    if (!email.trim()) {
         showToast(t("client_err_email_required", "Имя или Email обязательны"), "error");
         return;
     }
-    if (!uuid || !uuid.trim()) {
+    if (!uuid.trim()) {
         showToast(t("client_err_uuid_required", "UUID или Пароль обязательны"), "error");
         return;
     }
-    const limitGb = parseInt(document.getElementById("c-limit-gb").value) || 0;
-    const expiryDays = parseInt(document.getElementById("c-expiry-days").value) || 0;
-    const limitIp = parseInt(document.getElementById("c-limit-ip").value) || 0;
-    const allowedIps = document.getElementById("c-allowed-ips").value.trim();
-    const enable = document.getElementById("c-enable").checked;
-    
+
+    const limitGb = parseInt(ui.getValue("clientModal.limitGb"), 10) || 0;
+    const expiryDays = parseInt(ui.getValue("clientModal.expiryDays"), 10) || 0;
+    const limitIp = parseInt(ui.getValue("clientModal.limitIp"), 10) || 0;
+    const allowedIps = String(ui.getValue("clientModal.allowedIps") || "").trim();
+    const enable = Boolean(ui.getValue("clientModal.enable"));
+
     const expiryTime = expiryDays > 0 ? Math.floor(Date.now() / 1000) + (expiryDays * 86400) : 0;
-    
-    // Flow and VMess selection
-    const flowSelect = document.getElementById("c-flow");
-    const flow = flowSelect ? flowSelect.value : "";
-    const alterId = parseInt(document.getElementById("c-alter-id").value) || 0;
-    const security = document.getElementById("c-security").value || "auto";
-    
+
+    const flow = String(ui.getValue("clientModal.flow") || "");
+    const alterId = parseInt(ui.getValue("clientModal.alterId"), 10) || 0;
+    const security = String(ui.getValue("clientModal.security") || "auto");
+
     const settingsPayload = {
         clients: [{
             id: uuid,
@@ -84,26 +83,26 @@ export async function handleClientFormSubmit(e, loadInboundsCallback) {
             expiryTime: expiryTime,
             ...(activeInboundProtocol === "vless" ? { flow: flow } : {}),
             alterId: alterId,
-            security: security
-        }]
+            security: security,
+        }],
     };
-    
+
     let url = "/panel/api/inbounds/addClient";
     if (editModeClientEmail) {
         url = `/panel/api/inbounds/updateClient/${editModeClientEmail}`;
     }
-    
+
     const res = await apiFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
             id: ibId,
-            settings: JSON.stringify(settingsPayload)
-        })
+            settings: JSON.stringify(settingsPayload),
+        }),
     });
-    
+
     if (res && res.success) {
-        document.getElementById("client-modal").classList.remove("active");
+        ui.closeModal("clientModal.root");
         showToast(editModeClientEmail ? t("client_updated_toast", "Клиент успешно обновлен!") : t("client_added_toast", "Клиент успешно добавлен!"));
         window.dispatchEvent(new CustomEvent("clients-refresh-requested", { detail: { inboundId: ibId } }));
         if (loadInboundsCallback) loadInboundsCallback();

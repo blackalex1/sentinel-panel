@@ -11,3 +11,4 @@ HYSTERIA_BIN_NAME = f"hysteria-windows-{_get_bin_suffix()}.exe" if IS_WINDOWS el
 HYSTERIA_BIN_PATH = BIN_DIR / HYSTERIA_BIN_NAME
 HYSTERIA_CERT_PATH = BIN_DIR / "hysteria.crt"
 HYSTERIA_KEY_PATH = BIN_DIR / "hysteria.key"
+HYSTERIA_ECH_DIR = BIN_DIR / "ech"

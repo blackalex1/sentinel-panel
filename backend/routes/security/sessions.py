@@ -25,7 +25,7 @@ async def get_active_sessions(request: Request):
             })
         return {"success": True, "sessions": result}
     except Exception as e:
-        return {"success": False, "msg": f"Failed to get active sessions: {str(e)}"}
+        return {"success": False, "msg": t("security_sessions_fetch_failed", lang=get_lang(request), category="backend", error=str(e))}
 
 
 @router.post("/api/security/sessions/terminate")
@@ -37,7 +37,7 @@ async def terminate_session(request: Request):
         body = await request.json()
         target_sid = body.get("session_id")
         if not target_sid:
-            return {"success": False, "msg": "Session ID is required"}
+            return {"success": False, "msg": t("security_session_id_required", lang=lang, category="backend")}
             
         from backend.database import delete_session_db
         from backend.auth import ACTIVE_SESSIONS, CSRF_TOKENS
@@ -55,4 +55,4 @@ async def terminate_session(request: Request):
         else:
             return {"success": False, "msg": t("security_session_not_found", lang=lang, category="backend")}
     except Exception as e:
-        return {"success": False, "msg": f"Failed to terminate session: {str(e)}"}
+        return {"success": False, "msg": t("security_session_terminate_failed", lang=lang, category="backend", error=str(e))}

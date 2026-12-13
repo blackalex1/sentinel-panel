@@ -5,57 +5,67 @@ import { loadOutbounds } from "../table_render.js";
 import { validateOutboundForm } from "../validation.js";
 import { getCurrentOutboundValues } from "../modal_manager.js";
 import { buildOutboundPayload } from "../payload_builder.js";
+import { ui } from "../../../../../facade/index.js";
 
 export function bindSubmitListener() {
-    const outboundForm = document.getElementById("outbound-form");
-    const submitBtn = document.getElementById("ob-submit-btn");
+    const outboundForm = ui.el("outboundModal.form");
+    const submitBtn = ui.el("outboundModal.submitBtn");
 
     async function handleSave(e) {
         if (e) {
             e.preventDefault();
             e.stopPropagation();
         }
-        
-        if (!validateOutboundForm()) {
+
+        if (!(await validateOutboundForm())) {
             return;
         }
 
-        const id = document.getElementById("ob-id").value;
+        const id = ui.getValue("outboundModal.id") || "";
         const vals = getCurrentOutboundValues() || {};
-        const { protocol, settings, streamSettings } = buildOutboundPayload(vals);
+        const { protocol, flatValues } = buildOutboundPayload(vals);
 
-        // Read top fields
-        const remark = (document.getElementById("ob-remark") ? document.getElementById("ob-remark").value.trim() : vals.remark) || "Outbound";
-        const tag = (document.getElementById("ob-tag") ? document.getElementById("ob-tag").value.trim() : vals.tag) || `${protocol}-${Math.floor(Math.random()*1000)}`;
-        const enable = (document.getElementById("ob-enable") ? document.getElementById("ob-enable").checked : (vals.enable !== false)) ? 1 : 0;
+        const remarkEl = ui.el("outboundModal.remark");
+        const tagEl = ui.el("outboundModal.tag");
+        const enableEl = ui.el("outboundModal.enable");
+        const remark = (remarkEl ? remarkEl.value.trim() : vals.remark) || "Outbound";
+        const tag = (tagEl ? tagEl.value.trim() : vals.tag) || `${protocol}-${Math.floor(Math.random() * 1000)}`;
+        const enable = (enableEl ? enableEl.checked : (vals.enable !== false)) ? 1 : 0;
 
-        // Attach fallback route and failover strategy if set
-        const fallbackRoute = (document.getElementById("fallback_outbound") ? document.getElementById("fallback_outbound").value : vals.fallback_outbound) || "";
-        const fallbackStrategy = (document.getElementById("fallback_strategy") ? document.getElementById("fallback_strategy").value : vals.fallback_strategy) || "priority";
-        const healthCheckInt = parseInt(document.getElementById("health_check_interval") ? document.getElementById("health_check_interval").value : vals.health_check_interval) || 30;
+        const fallbackEl = ui.el("outboundModal.fallbackOutbound");
+        const strategyEl = ui.el("outboundModal.fallbackStrategy");
+        const healthIntEl = ui.el("outboundModal.healthCheckInterval");
+        const fallbackRoute = (fallbackEl ? fallbackEl.value : vals.fallback_outbound) || "";
+        const backupListRaw = Array.isArray(vals.backup_outbounds) ? vals.backup_outbounds.filter(Boolean) : [];
+        const backupList = backupListRaw.length > 0 ? backupListRaw : (fallbackRoute ? [fallbackRoute] : []);
+        const fallbackStrategy = (strategyEl ? strategyEl.value : vals.fallback_strategy) || "priority";
+        const healthCheckInt = parseInt(healthIntEl ? healthIntEl.value : vals.health_check_interval) || 30;
+        const healthCheckUrl = String(vals.health_check_url || "").trim();
 
-        if (fallbackRoute) {
-            settings.backup_outbounds = [fallbackRoute];
-            settings.fallback_outbound = fallbackRoute;
-            settings.fallback_strategy = fallbackStrategy;
-            settings.health_check_interval = healthCheckInt;
+        if (backupList.length > 0) {
+            flatValues.backup_outbounds = backupList;
+            flatValues.fallback_outbound = backupList[0];
+            flatValues.fallback_strategy = fallbackStrategy;
+            flatValues.health_check_interval = healthCheckInt;
+            if (healthCheckUrl) flatValues.health_check_url = healthCheckUrl;
         } else {
-            delete settings.backup_outbounds;
-            delete settings.fallback_outbound;
-            delete settings.fallback_strategy;
-            delete settings.health_check_interval;
+            delete flatValues.backup_outbounds;
+            delete flatValues.fallback_outbound;
+            delete flatValues.fallback_strategy;
+            delete flatValues.health_check_interval;
+            delete flatValues.health_check_url;
         }
 
         const url = id ? `/api/routing/outbounds/update/${id}` : "/api/routing/outbounds/create";
         const res = await apiFetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ remark, protocol, tag, settings, streamSettings, enable })
+            body: JSON.stringify({ remark, protocol, tag, flatValues, enable }),
         });
-        
+
         if (res && res.success) {
             showToast(id ? t("routing_outbound_updated", "Исходящее подключение обновлено") : t("routing_outbound_created", "Исходящее подключение создано"));
-            document.getElementById("outbound-modal").classList.remove("active");
+            ui.closeModal("outboundModal.root");
             loadOutbounds();
         } else {
             showToast(res ? res.msg : "Error", "error");

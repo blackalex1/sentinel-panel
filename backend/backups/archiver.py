@@ -107,6 +107,7 @@ def create_backup_dump() -> str:
                     return encrypt_data(json_str, backup_password)
                 except Exception as e:
                     logging.error(f"[Backup] Failed to encrypt backup: {e}")
+                    raise RuntimeError(f"Backup encryption failed: {e}") from e
                     
             return json_str
     except Exception as e:

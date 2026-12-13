@@ -1,208 +1,216 @@
-import json
-import socket
-import random
 from typing import Optional
 from fastapi import APIRouter, Request
 
 from backend.database import get_all_inbounds
 from backend.auth import check_auth, decoy_response
-from backend.config import settings
+from backend.config import settings, SINGBOX_BIN_PATH
+from backend.cores.hysteria.paths import HYSTERIA_CERT_PATH, HYSTERIA_KEY_PATH
 from backend.infra.i18n import t, get_lang
+from backend.sentinel_core_bridge import (
+    parse_hop_ports_via_core,
+    pick_free_port,
+    validate_inbound_spec,
+    validate_outbound_spec,
+)
 
 router = APIRouter()
 
+
 def parse_hop_ports(hop_str: str) -> set:
-    ports = set()
-    if not hop_str:
-        return ports
-    parts = hop_str.split(",")
-    for part in parts:
-        part = part.strip()
-        if "-" in part:
-            try:
-                start, end = part.split("-")
-                start = int(start.strip())
-                end = int(end.strip())
-                if 1 <= start <= 65535 and 1 <= end <= 65535:
-                    if end - start < 1000:
-                        ports.update(range(start, end + 1))
-                    else:
-                        ports.update(range(start, start + 1000))
-            except ValueError:
-                pass
-        else:
-            try:
-                p = int(part)
-                if 1 <= p <= 65535:
-                    ports.add(p)
-            except ValueError:
-                pass
-    return ports
+    return parse_hop_ports_via_core(hop_str)
+
 
 def validate_inbound_port_collision(
     port: int,
     protocol: str,
     stream_settings: dict,
     exclude_inbound_id: int = None,
-    lang: str = "ru"
+    lang: str = "ru",
 ) -> Optional[str]:
-    all_ibs = get_all_inbounds()
-    
-    # 1. Check database for direct port conflicts
-    for ib in all_ibs:
-        if exclude_inbound_id and ib["id"] == exclude_inbound_id:
-            continue
-        if ib["port"] == port:
-            return t("validate_port_already_used_by_inbound", lang=lang, category="backend", port=port, remark=ib["remark"])
-            
-    # 2. Check conflict with system/API/panel ports
-    if port == 10085:
-        return t("validate_port_reserved_for_xray_api", lang=lang, category="backend")
-    if port == settings.PANEL_PORT:
-        return t("validate_port_occupied_by_panel", lang=lang, category="backend", port=port)
-        
-    # 3. Check conflict with Hysteria SOCKS routing ports
-    for ib in all_ibs:
-        if exclude_inbound_id and ib["id"] == exclude_inbound_id:
-            continue
-        if ib["protocol"] == "hysteria2":
-            try:
-                ib_stream = json.loads(ib["stream_settings"] or "{}")
-                if ib_stream.get("hysteria", {}).get("routingViaXray"):
-                    socks_port = 20000 + ib["id"]
-                    if port == socks_port:
-                        return t("validate_port_reserved_for_hysteria_socks", lang=lang, category="backend", port=port, remark=ib["remark"])
-            except Exception:
-                pass
+    res = validate_inbound_spec({
+        "port": int(port or 0),
+        "protocol": protocol or "",
+        "streamSettings": stream_settings or {},
+        "excludeInboundId": int(exclude_inbound_id or 0),
+        "existingInbounds": list(get_all_inbounds() or []),
+        "panelPort": int(getattr(settings, "PANEL_PORT", 2053) or 2053),
+        "checkOsBind": True,
+        "skipSemantics": True,
+        "lang": lang or "ru",
+    })
+    return None if res.get("valid") else str(res.get("error") or "Invalid port")
 
-    # 4. Check Hysteria 2 hop ports conflicts
-    new_hop_str = ""
-    if protocol == "hysteria2":
-        new_hop_str = stream_settings.get("hysteria", {}).get("hop", "")
-    new_hop_ports = parse_hop_ports(new_hop_str)
-    
-    # Check if the new main port conflicts with any existing hop ports
-    for ib in all_ibs:
-        if exclude_inbound_id and ib["id"] == exclude_inbound_id:
-            continue
-        if ib["protocol"] == "hysteria2":
-            try:
-                ib_stream = json.loads(ib["stream_settings"] or "{}")
-                ib_hop_str = ib_stream.get("hysteria", {}).get("hop", "")
-                ib_hop_ports = parse_hop_ports(ib_hop_str)
-                if port in ib_hop_ports:
-                    return t("validate_port_overlap_hysteria_hops", lang=lang, category="backend", port=port, remark=ib["remark"])
-                
-                # Check if our new hop ports conflict with this existing inbound's main port
-                if new_hop_ports and ib["port"] in new_hop_ports:
-                    return t("validate_hop_port_already_used_by_inbound", lang=lang, category="backend", port=ib["port"], remark=ib["remark"])
-                    
-                # Check if our new hop ports conflict with this existing inbound's hop ports
-                overlap = new_hop_ports.intersection(ib_hop_ports)
-                if overlap:
-                    first_overlap = next(iter(overlap))
-                    return t("validate_hop_port_overlap_hysteria_hops", lang=lang, category="backend", port=first_overlap, remark=ib["remark"])
-            except Exception:
-                pass
 
-    # Check if the new hop ports conflict with Xray API or panel ports
-    if 10085 in new_hop_ports:
-        return t("validate_hop_port_reserved_for_xray_api", lang=lang, category="backend")
-    if settings.PANEL_PORT in new_hop_ports:
-        return t("validate_hop_port_occupied_by_panel", lang=lang, category="backend", port=settings.PANEL_PORT)
+def validate_vless_encryption_settings(settings_dict: dict, lang: str = "ru") -> Optional[str]:
+    res = validate_inbound_spec({
+        "port": 1,
+        "protocol": "vless",
+        "core": "xray",
+        "settings": settings_dict or {},
+        "skipPortCheck": True,
+        "lang": lang or "ru",
+    })
+    return None if res.get("valid") else str(res.get("error") or "Invalid VLESS encryption settings")
 
-    # 5. OS Socket Bind Check
-    # We collect all ports currently used by this inbound (main, hop, and socks ports)
-    # so we don't flag them as "busy" during OS bind check (since they will be released on restart).
-    current_ports = set()
-    if exclude_inbound_id:
-        existing_ib = next((ib for ib in all_ibs if ib["id"] == exclude_inbound_id), None)
-        if existing_ib:
-            current_ports.add(existing_ib["port"])
-            try:
-                ib_stream = json.loads(existing_ib["stream_settings"] or "{}")
-                ib_hop_str = ib_stream.get("hysteria", {}).get("hop", "")
-                current_ports.update(parse_hop_ports(ib_hop_str))
-                if ib_stream.get("hysteria", {}).get("routingViaXray"):
-                    current_ports.add(20000 + existing_ib["id"])
-            except Exception:
-                pass
 
-    # Validate the main port
-    if port not in current_ports:
-        is_udp_only = (protocol == "hysteria2")
-        if not is_udp_only:
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                    s.settimeout(0.5)
-                    s.bind(("0.0.0.0", port))
-            except PermissionError:
-                return t("validate_port_permission_denied", lang=lang, category="backend", port=port)
-            except OSError:
-                return t("validate_port_tcp_busy_os", lang=lang, category="backend", port=port)
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.settimeout(0.5)
-                s.bind(("0.0.0.0", port))
-        except PermissionError:
-            return t("validate_port_permission_denied", lang=lang, category="backend", port=port)
-        except OSError:
-            return t("validate_port_udp_busy_os", lang=lang, category="backend", port=port)
+def validate_xray_inbound_semantics(
+    protocol: str,
+    core: str,
+    settings_dict: dict,
+    stream_settings: dict,
+    lang: str = "ru",
+) -> Optional[str]:
+    core_norm = str(core or "xray").strip().lower()
+    if core_norm not in ("xray", "xray-core"):
+        return None
+    res = validate_inbound_spec({
+        "port": 1,
+        "protocol": protocol or "",
+        "core": core_norm,
+        "settings": settings_dict or {},
+        "streamSettings": stream_settings or {},
+        "skipPortCheck": True,
+        "lang": lang or "ru",
+    })
+    return None if res.get("valid") else str(res.get("error") or "Invalid Xray inbound settings")
 
-    # Validate the hop ports
-    for hp in new_hop_ports:
-        if hp in current_ports:
-            continue
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.settimeout(0.5)
-                s.bind(("0.0.0.0", hp))
-        except PermissionError:
-            return t("validate_port_permission_denied", lang=lang, category="backend", port=hp)
-        except OSError:
-            return t("validate_hop_port_udp_busy_os", lang=lang, category="backend", port=hp)
 
-    return None
+def validate_hysteria_inbound_semantics(
+    protocol: str,
+    core: str,
+    settings_dict: dict,
+    stream_settings: dict,
+    lang: str = "ru",
+) -> Optional[str]:
+    if str(protocol or "").strip().lower() != "hysteria2":
+        return None
+    res = validate_inbound_spec({
+        "port": 1,
+        "protocol": "hysteria2",
+        "core": str(core or "hysteria").strip().lower(),
+        "settings": settings_dict or {},
+        "streamSettings": stream_settings or {},
+        "skipPortCheck": True,
+        "lang": lang or "ru",
+    })
+    return None if res.get("valid") else str(res.get("error") or "Invalid Hysteria 2 inbound settings")
+
+
+def validate_singbox_inbound_semantics(
+    protocol: str,
+    core: str,
+    settings_dict: dict,
+    stream_settings: dict,
+    port: int = 0,
+    lang: str = "ru",
+) -> Optional[str]:
+    core_norm = str(core or "").strip().lower()
+    if core_norm not in ("singbox", "sing-box"):
+        return None
+    res = validate_inbound_spec({
+        "port": int(port or 0),
+        "protocol": protocol or "",
+        "core": core_norm,
+        "settings": settings_dict or {},
+        "streamSettings": stream_settings or {},
+        "skipPortCheck": True,
+        "lang": lang or "ru",
+    })
+    return None if res.get("valid") else str(res.get("error") or "Invalid Sing-box inbound settings")
+
+
+def validate_xray_outbound_semantics(
+    protocol: str,
+    settings_dict: dict,
+    stream_settings: dict,
+    lang: str = "ru",
+) -> Optional[str]:
+    res = validate_outbound_spec({
+        "protocol": protocol or "",
+        "settings": settings_dict or {},
+        "streamSettings": stream_settings or {},
+        "lang": lang or "ru",
+    })
+    return None if res.get("valid") else str(res.get("error") or "Invalid outbound settings")
+
 
 @router.get("/api/system/free-port")
 async def get_free_port(request: Request):
     if not check_auth(request):
         return decoy_response()
     lang = get_lang(request)
-    start_port = random.randint(20000, 50000)
-    for p in range(start_port, 65536):
-        if validate_inbound_port_collision(p, "vless", {}, lang=lang) is None:
-            return {"success": True, "port": p}
-    for p in range(20000, start_port):
-        if validate_inbound_port_collision(p, "vless", {}, lang=lang) is None:
-            return {"success": True, "port": p}
+    res = pick_free_port(
+        list(get_all_inbounds() or []),
+        panel_port=int(getattr(settings, "PANEL_PORT", 2053) or 2053),
+    )
+    if res.get("success") and res.get("port"):
+        return {"success": True, "port": int(res["port"])}
     return {"success": False, "msg": t("failed_to_find_free_port", lang=lang, category="backend")}
 
 
-from backend.infra.i18n import t
+def _parse_inbound_port(raw_port) -> int:
+    if isinstance(raw_port, bool) or raw_port is None:
+        return -1
+    if isinstance(raw_port, int):
+        return raw_port
+    port_s = str(raw_port).strip()
+    if port_s and (port_s.isdigit() or (port_s.startswith("-") and port_s[1:].isdigit())):
+        return int(port_s)
+    return -1
 
 
-def validate_vless_encryption_settings(settings: dict, lang: str = "ru") -> Optional[str]:
-    """Validates VLESS Encryption fields (decryption and encryption keys) if provided."""
-    if not isinstance(settings, dict):
-        return None
-    dec = str(settings.get("decryption", "") or "").strip()
-    enc = str(settings.get("encryption", "") or "").strip()
+@router.post("/api/inbounds/validate")
+async def validate_inbound_api(request: Request, payload: dict):
+    """Validates inbound form payload (ports, semantics, optional strict dry-run) via sentinel-core."""
+    if not check_auth(request):
+        return decoy_response()
+    lang = get_lang(request)
+    res = validate_inbound_spec({
+        "remark": str(payload.get("remark") or ""),
+        "port": _parse_inbound_port(payload.get("port")),
+        "protocol": str(payload.get("protocol") or ""),
+        "core": str(payload.get("core") or ""),
+        "settings": payload.get("settings") or {},
+        "streamSettings": payload.get("streamSettings") or {},
+        "sniffing": payload.get("sniffing") or {},
+        "excludeInboundId": int(payload.get("excludeInboundId") or 0),
+        "existingInbounds": list(get_all_inbounds() or []),
+        "panelPort": int(getattr(settings, "PANEL_PORT", 2053) or 2053),
+        "checkOsBind": False,
+        "strictForm": True,
+        "singboxBinPath": str(SINGBOX_BIN_PATH),
+        "hysteriaCertPath": str(HYSTERIA_CERT_PATH),
+        "hysteriaKeyPath": str(HYSTERIA_KEY_PATH),
+        "lang": lang,
+    })
+    return {
+        "valid": bool(res.get("valid")),
+        "error": res.get("error", ""),
+        "field": res.get("field", ""),
+        "tab": res.get("tab", "basic"),
+    }
 
-    if not dec:
-        dec = "none"
-    if not enc:
-        enc = "none"
 
-    if dec != "none":
-        if not dec.startswith("mlkem768x25519plus."):
-            return t("validation_inbound_vless_dec_format", lang=lang, category="backend")
-
-    if enc != "none":
-        if not enc.startswith("mlkem768x25519plus."):
-            return t("validation_inbound_vless_enc_format", lang=lang, category="backend")
-
-    if (dec != "none" and enc == "none") or (dec == "none" and enc != "none"):
-        return t("validation_inbound_vless_enc_pair", lang=lang, category="backend")
-
-    return None
+@router.post("/api/routing/outbounds/validate")
+async def validate_outbound_api(request: Request, payload: dict):
+    """Validates outbound form payload (both canonical settings or flat AST values) via sentinel-core."""
+    if not check_auth(request):
+        return decoy_response()
+    lang = get_lang(request)
+    res = validate_outbound_spec({
+        "remark": str(payload.get("remark") or ""),
+        "tag": str(payload.get("tag") or ""),
+        "protocol": str(payload.get("protocol") or ""),
+        "engine": str(payload.get("engine") or ""),
+        "settings": payload.get("settings") or {},
+        "streamSettings": payload.get("streamSettings") or {},
+        "flatValues": payload.get("flatValues") or {},
+        "strictForm": bool(payload.get("strictForm", True)),
+        "lang": lang,
+    })
+    return {
+        "valid": bool(res.get("valid")),
+        "error": res.get("error", ""),
+        "field": res.get("field", ""),
+        "tab": res.get("tab", ""),
+    }

@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, Request
 import backend.routes.hysteria
 from backend.auth import decoy_response
@@ -8,11 +9,9 @@ from backend.cores.hysteria import (
 
 router = APIRouter()
 
-@router.get("/api/hysteria/version")
-async def hysteria_version(request: Request, include_prerelease: bool = False):
-    if not backend.routes.hysteria.check_auth(request):
-        return decoy_response()
-    info = get_latest_hysteria_version_info()
+
+def _fetch_hysteria_version_payload(include_prerelease: bool) -> dict:
+    info = get_latest_hysteria_version_info(include_prerelease=include_prerelease)
     releases = get_hysteria_releases(include_prerelease=include_prerelease)
     current_installed = get_installed_hysteria_version()
 
@@ -32,13 +31,28 @@ async def hysteria_version(request: Request, include_prerelease: bool = False):
         latest_ver = current_installed
 
     return {
-        "success": True, 
-        "current": current_installed, 
+        "success": True,
+        "current": current_installed,
         "latest": latest_ver,
         "download_url": download_url,
         "is_prerelease": is_pre,
-        "versions": releases
+        "versions": releases,
     }
+
+
+@router.get("/api/hysteria/version")
+async def hysteria_version(request: Request, include_prerelease: bool = False):
+    if not backend.routes.hysteria.check_auth(request):
+        return decoy_response()
+    return await asyncio.to_thread(_fetch_hysteria_version_payload, include_prerelease)
+
+
+def _apply_hysteria_update(download_url: str) -> str:
+    stop_hysteria()
+    version = download_hysteria_core(download_url=download_url)
+    start_hysteria()
+    return version
+
 
 @router.post("/api/hysteria/update")
 async def hysteria_update(request: Request, payload: dict):
@@ -47,10 +61,8 @@ async def hysteria_update(request: Request, payload: dict):
 
     download_url = payload.get("download_url")
     try:
-        stop_hysteria()
-        version = download_hysteria_core(download_url)
-        start_hysteria()
+        version = await asyncio.to_thread(_apply_hysteria_update, download_url)
         return {"success": True, "version": version}
     except Exception as e:
-        start_hysteria()
+        await asyncio.to_thread(start_hysteria)
         return {"success": False, "msg": str(e)}

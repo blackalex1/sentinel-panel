@@ -20,6 +20,7 @@ from ..ui import (
     log_success,
     log_warn,
     run_command,
+    ut,
 )
 
 
@@ -36,10 +37,10 @@ class ServiceManager:
     def register_and_restart_service(self) -> bool:
         """Registers or updates systemd service and restarts it."""
         if sys.platform == "win32" or not shutil.which("systemctl"):
-            log_warn("systemd не обнаружен на данной платформе. Пропуск управления службой.")
+            log_warn(ut("svc_no_systemd"))
             return True
 
-        log_info(f"Обновление службы systemd ({BOLD}{self.SERVICE_NAME}.service{RESET})...")
+        log_info(f"{ut('svc_updating')} ({BOLD}{self.SERVICE_NAME}.service{RESET})...")
 
         if os.path.isfile(self.service_src):
             try:
@@ -58,20 +59,20 @@ class ServiceManager:
 
                 os.chmod(self.systemd_target, 0o644)
             except Exception as e:
-                log_warn(f"Не удалось обновить unit-файл {self.systemd_target}: {e}")
+                log_warn(ut("svc_unit_warn", target=self.systemd_target, error=e))
 
         try:
             run_command(["systemctl", "daemon-reload"], check=False, timeout=10.0)
             run_command(["systemctl", "enable", self.SERVICE_NAME], check=False, timeout=10.0)
             res = run_command(["systemctl", "restart", self.SERVICE_NAME], check=False, timeout=25.0)
             if res.returncode == 0:
-                log_success(f"Служба {BOLD}{self.SERVICE_NAME}.service{RESET} успешно перезапущена!")
+                log_success(f"{ut('svc_service_word')} {BOLD}{self.SERVICE_NAME}.service{RESET} {ut('svc_restarted')}")
                 return True
             else:
-                log_error(f"Не удалось перезапустить службу {self.SERVICE_NAME}.service")
+                log_error(ut("svc_restart_err", name=self.SERVICE_NAME))
                 return False
         except Exception as e:
-            log_error(f"Ошибка управления службой systemd: {e}")
+            log_error(ut("svc_ctrl_err", error=e))
             return False
 
     def stream_live_logs(self) -> None:

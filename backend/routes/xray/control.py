@@ -17,7 +17,9 @@ async def xray_status(request: Request):
     import backend.routes.xray as xray_facade
     if not xray_facade.check_auth(request):
         return xray_facade.decoy_response()
-    return {"running": is_xray_running()}
+    from backend.cores.xray.service import get_last_xray_error
+    running = is_xray_running()
+    return {"running": running, "error": "" if running else get_last_xray_error()}
 
 @router.post("/api/xray/action")
 async def xray_action(request: Request, payload: dict):
@@ -28,17 +30,27 @@ async def xray_action(request: Request, payload: dict):
     lang = get_lang(request)
     action = payload.get("action")
     if action == "restart":
-        success = restart_xray()
-        restart_hysteria()
+        def _restart_both():
+            res = restart_xray()
+            restart_hysteria()
+            return res
+        success = await asyncio.to_thread(_restart_both)
     elif action == "stop":
-        stop_xray()
+        await asyncio.to_thread(stop_xray)
         success = True
     elif action == "start":
-        success = start_xray()
+        success = await asyncio.to_thread(start_xray)
     else:
         return {"success": False, "msg": t("xray_invalid_action", lang=lang, category="backend")}
-        
-    return {"success": success}
+    
+    resp = {"success": success}
+    if not success:
+        from backend.cores.xray.service import get_last_xray_error
+        err_msg = get_last_xray_error()
+        if err_msg:
+            resp["error"] = err_msg
+            resp["msg"] = err_msg
+    return resp
 
 @router.get("/api/xray/logs")
 async def xray_logs(request: Request):
@@ -94,21 +106,8 @@ async def xray_logs_ws(websocket: WebSocket):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    await websocket.accept()
-    from backend.infra.log_streamer import get_history, subscribe, unsubscribe
-    history = get_history("xray")
-    if history:
-        await websocket.send_json({"event": "history", "data": history})
-
-    q = subscribe("xray")
-    try:
-        while True:
-            line = await q.get()
-            await websocket.send_json({"event": "line", "data": line})
-    except Exception:
-        pass
-    finally:
-        unsubscribe("xray", q)
+    from backend.infra.log_streamer import stream_core_logs_ws
+    await stream_core_logs_ws(websocket, "xray")
 
 @router.post("/api/xray/logs/clear")
 async def clear_xray_logs(request: Request):

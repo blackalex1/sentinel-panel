@@ -10,39 +10,25 @@ from backend.cores.singbox import (
 
 
 def test_singbox_version_info_fetching(monkeypatch):
-    """Test fetching sing-box stable vs pre-release version info."""
-    import requests
+    """Test fetching sing-box stable vs pre-release version info via Go bridge."""
+    def fake_check_release(target, **kw):
+        ch = kw.get("channel", "stable")
+        if ch == "beta":
+            return {
+                "success": True,
+                "latest_version": "v1.9.0-rc.1",
+                "latest_is_prerelease": True,
+                "download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.9.0-rc.1/sing-box-1.9.0-rc.1-linux-amd64.tar.gz",
+            }
+        return {
+            "success": True,
+            "latest_version": "v1.8.0",
+            "latest_is_prerelease": False,
+            "download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.8.0/sing-box-1.8.0-linux-amd64.tar.gz",
+        }
 
-    class MockResponse:
-        def __init__(self, status_code, json_data):
-            self.status_code = status_code
-            self._json = json_data
-        def json(self):
-            return self._json
-
-    def mock_requests_get(url, **kwargs):
-        if "releases/latest" in url:
-            return MockResponse(200, {
-                "tag_name": "v1.8.0",
-                "prerelease": False,
-                "assets": [{"name": "sing-box-1.8.0-linux-amd64.tar.gz", "browser_download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.8.0/sing-box-1.8.0-linux-amd64.tar.gz"}]
-            })
-        elif "releases" in url:
-            return MockResponse(200, [
-                {
-                    "tag_name": "v1.9.0-rc.1",
-                    "prerelease": True,
-                    "assets": [{"name": "sing-box-1.9.0-rc.1-linux-amd64.tar.gz", "browser_download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.9.0-rc.1/sing-box-1.9.0-rc.1-linux-amd64.tar.gz"}]
-                },
-                {
-                    "tag_name": "v1.8.0",
-                    "prerelease": False,
-                    "assets": [{"name": "sing-box-1.8.0-linux-amd64.tar.gz", "browser_download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.8.0/sing-box-1.8.0-linux-amd64.tar.gz"}]
-                }
-            ])
-        return MockResponse(404, {})
-
-    monkeypatch.setattr(requests, "get", mock_requests_get)
+    monkeypatch.setattr("backend.sentinel_core_bridge.check_release_update", fake_check_release)
+    monkeypatch.setattr("backend.sentinel_core_bridge.artifacts.check_release_update", fake_check_release)
 
     stable_info = get_latest_singbox_version_info(include_prerelease=False)
     assert stable_info is not None
@@ -263,3 +249,103 @@ def test_singbox_bridge_methods():
 
 
 
+
+
+def test_singbox_ech_keypair_and_validation_and_error_surfacing(client, monkeypatch):
+    """Verify /api/singbox/ech-keypair, control error surfacing, and strict Sing-box inbound/outbound validation."""
+    import backend.routes.singbox as singbox_facade
+    import backend.routes.singbox.keys as singbox_keys
+    import backend.routes.singbox.control as singbox_control
+    import backend.routes.inbounds.crud as inbounds_crud
+    import backend.routes.routing.outbounds as outbounds_mod
+
+    monkeypatch.setattr(singbox_facade, "check_auth", lambda r: True)
+    monkeypatch.setattr(singbox_keys, "check_auth", lambda r: True)
+    monkeypatch.setattr(inbounds_crud, "check_auth", lambda r: True)
+    monkeypatch.setattr(outbounds_mod, "check_auth", lambda r: True)
+    monkeypatch.setattr(inbounds_crud, "restart_services_background", lambda *a, **kw: None)
+
+    # 1. ECH keypair requires explicit serverName (no hardcoded fallback SNI)
+    res_empty = client.get("/api/singbox/ech-keypair")
+    assert res_empty.status_code == 200
+    assert res_empty.json()["success"] is False
+
+    res_ech = client.get("/api/singbox/ech-keypair?serverName=example.org")
+    assert res_ech.status_code == 200
+    ech_data = res_ech.json()
+    assert ech_data["success"] is True
+    assert "BEGIN ECH CONFIGS" in ech_data["echConfigList"]
+    assert "BEGIN ECH KEYS" in ech_data["echServerKeys"]
+
+    # 2. Control action and status surface get_last_singbox_error()
+    monkeypatch.setattr(singbox_control, "start_singbox", lambda: False)
+    monkeypatch.setattr(singbox_facade, "is_singbox_running", lambda: False)
+    monkeypatch.setattr(singbox_control, "get_last_singbox_error", lambda: "FATAL: synthetic test error")
+
+    act_res = client.post("/api/singbox/action", json={"action": "start"}).json()
+    assert act_res["success"] is False
+    assert "FATAL: synthetic test error" in act_res["error"]
+    assert "FATAL: synthetic test error" in act_res["msg"]
+
+    st_res = client.get("/api/singbox/status").json()
+    assert st_res["running"] is False
+    assert "FATAL: synthetic test error" in st_res["error"]
+
+    # 3. Strict validation: ShadowTLS inbound without handshakeServer must fail (no fallback SNI)
+    bad_stls = client.post("/api/inbounds/create", json={
+        "remark": "BadStls",
+        "port": 44321,
+        "protocol": "shadowtls",
+        "core": "singbox",
+        "settings": {"version": 3, "password": "secret"},
+        "streamSettings": {},
+    }).json()
+    assert bad_stls["success"] is False
+    assert "Handshake" in bad_stls["msg"] or "SNI" in bad_stls["msg"]
+
+    ok_stls = client.post("/api/inbounds/create", json={
+        "remark": "OkStls",
+        "port": 44324,
+        "protocol": "shadowtls",
+        "core": "singbox",
+        "settings": {"version": 3, "handshakeServer": "dl.google.com", "clients": [{"password": "secret", "email": "u@ex.org"}]},
+        "streamSettings": {"security": "tls"},
+    }).json()
+    assert ok_stls["success"] is True, ok_stls
+
+    # 4. Strict validation: TUIC inbound without clients must fail
+    bad_tuic = client.post("/api/inbounds/create", json={
+        "remark": "BadTuic",
+        "port": 44322,
+        "protocol": "tuic",
+        "core": "singbox",
+        "settings": {"clients": []},
+        "streamSettings": {"security": "tls", "tlsSettings": {"serverName": "tuic.example.org"}},
+    }).json()
+    assert bad_tuic["success"] is False
+
+    # 5. Valid AnyTLS ACME inbound defaults core -> singbox and passes sing-box check
+    ok_anytls = client.post("/api/inbounds/create", json={
+        "remark": "OkAnyTLS",
+        "port": 44323,
+        "protocol": "anytls",
+        "settings": {"clients": [{"password": "p1", "email": "user@example.org"}]},
+        "streamSettings": {
+            "security": "tls",
+            "tlsSettings": {
+                "serverName": "any.example.org",
+                "acme": {"enabled": True, "domains": ["any.example.org"], "email": "admin@example.org"},
+            },
+        },
+    }).json()
+    assert ok_anytls["success"] is True, ok_anytls
+
+    # 6. Outbound AnyTLS validation rejects missing SNI unless disableSni / certificatePublicKeySha256 set
+    bad_ob = client.post("/api/routing/outbounds/create", json={
+        "remark": "BadAnyOut",
+        "protocol": "anytls",
+        "tag": "bad-any-out",
+        "settings": {"server": "1.2.3.4", "port": 443, "password": "secret"},
+        "streamSettings": {"security": "tls", "tlsSettings": {}},
+    }).json()
+    assert bad_ob["success"] is False

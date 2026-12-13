@@ -273,7 +273,54 @@ def test_host_client_dynamic_mock(tmp_path):
 def test_warp_endpoints(client, monkeypatch):
     """Test Cloudflare WARP query, install, register, connect, disconnect, and uninstall API endpoints."""
     import backend.routes.system
+    import backend.routes.system.warp as warp_route
     monkeypatch.setattr(backend.routes.system, "check_auth", lambda r: True)
+
+    sim_state = {"installed": False, "connected": False, "type": "free", "license": ""}
+
+    def sim_warp_agent(action, params=None, timeout=3.0):
+        if action == "get_warp_status":
+            is_plus = sim_state["type"] == "plus"
+            return {
+                "installed": sim_state["installed"],
+                "connected": sim_state["connected"],
+                "registration": sim_state["type"],
+                "type": sim_state["type"],
+                "license": sim_state["license"],
+                "socks_port": 40000,
+                "quota": 100 * 1024 * 1024 * 1024 if is_plus else 0,
+                "usage": 25 * 1024 * 1024 * 1024 if is_plus else 0,
+            }
+        if action == "install_warp":
+            sim_state.update({"installed": True, "connected": True, "type": "free", "license": ""})
+            return {"success": True, "msg": "WARP installed and connected."}
+        if action == "register_warp":
+            if not sim_state["installed"]:
+                return {"success": False, "msg": "WARP is not installed."}
+            license_key = (params or {}).get("license_key")
+            if license_key:
+                if len(license_key.strip()) < 15:
+                    return {"success": False, "msg": "License key validation failed: key is too short or invalid"}
+                sim_state["type"] = "plus"
+                sim_state["license"] = license_key.strip()
+                return {"success": True, "msg": "WARP+ License key applied."}
+            sim_state["type"] = "free"
+            sim_state["license"] = ""
+            return {"success": True, "msg": "Registered free WARP account."}
+        if action == "connect_warp":
+            if not sim_state["installed"]:
+                return {"success": False, "msg": "WARP is not installed."}
+            sim_state["connected"] = True
+            return {"success": True, "msg": "WARP connected."}
+        if action == "disconnect_warp":
+            sim_state["connected"] = False
+            return {"success": True, "msg": "WARP disconnected."}
+        if action == "uninstall_warp":
+            sim_state.update({"installed": False, "connected": False, "type": "free", "license": ""})
+            return {"success": True, "msg": "WARP uninstalled."}
+        return {"success": False, "msg": f"Unexpected action: {action}"}
+
+    monkeypatch.setattr(warp_route.host_client, "send_command", sim_warp_agent)
     
     # Access status initially (Mock: not installed, not connected)
     response = client.get("/api/system/warp/status")
@@ -524,5 +571,252 @@ def test_change_backup_password_api(client, monkeypatch):
     finally:
         set_setting("backup_password", orig_pwd)
         set_setting("backup_encrypt", orig_encrypt)
+
+
+def test_init_db_does_not_seed_default_hysteria_inbound():
+    """Fresh or empty inbounds table must NOT auto-seed Default Hysteria 2 / default_client."""
+    from backend.database import db_session, init_db
+    from backend.models import ClientStats, Inbound
+
+    with db_session() as session:
+        session.query(ClientStats).delete()
+        session.query(Inbound).delete()
+        session.commit()
+
+    init_db()
+
+    with db_session() as session:
+        assert session.query(Inbound).count() == 0
+        assert session.query(Inbound).filter_by(remark="Default Hysteria 2").first() is None
+        assert session.query(ClientStats).filter_by(email="default_client").first() is None
+
+
+def test_decoy_templates_discovery_and_settings_api(client, monkeypatch, tmp_path):
+    """Verify folder-based decoy site discovery, filtering of error/mode folders and XSS names, and API validation."""
+    import backend.routes.system
+    import backend.auth.decoy as decoy_mod
+    from backend.auth import (
+        is_valid_decoy_template_name,
+        list_decoy_templates,
+        resolve_static_decoy_template_path,
+    )
+
+    # Build isolated decoy directory with folder-based sites, error pages, reserved mode folders, and invalid names
+    decoy_dir = tmp_path / "frontend" / "decoy"
+    decoy_dir.mkdir(parents=True)
+    for folder in ("company_landing", "alpha-saas", "cloud_portal"):
+        d = decoy_dir / folder
+        d.mkdir()
+        (d / "index.html").write_text(f"<html>{folder}</html>", encoding="utf-8")
+
+    # Root HTML files (404.html, _error_layout.html, stray flat HTML) must never appear as site templates
+    for root_html in ("_error_layout.html", "404.html", "503.htm", "flat_stray.html"):
+        (decoy_dir / root_html).write_text("<html>root</html>", encoding="utf-8")
+
+    # Reserved folders for error pages and decoy modes (drop, proxy, redirect, none, 404, etc.) must be excluded
+    for reserved in ("404", "403", "500", "502", "drop", "proxy", "redirect", "none", "static", "error", "errors", "assets", "_hidden", ".hidden"):
+        d = decoy_dir / reserved
+        d.mkdir()
+        (d / "index.html").write_text(f"<html>{reserved}</html>", encoding="utf-8")
+
+    # Folders with spaces, quotes, punctuation, leading hyphen, or oversized names must never be listed
+    for unsafe_dir in ("bad space", "quote'test", "-leading-dash", "a" * 65, "sub.dot"):
+        d = decoy_dir / unsafe_dir
+        d.mkdir()
+        (d / "index.html").write_text("<html>unsafe</html>", encoding="utf-8")
+
+    # Folder without index.html/htm must be ignored
+    (decoy_dir / "empty_folder").mkdir()
+
+    discovered = list_decoy_templates(decoy_dir=decoy_dir)
+    assert discovered == ["company_landing", "alpha-saas", "cloud_portal"]
+    assert resolve_static_decoy_template_path("company_landing", decoy_dir=decoy_dir) == decoy_dir / "company_landing" / "index.html"
+    assert resolve_static_decoy_template_path("alpha-saas", decoy_dir=decoy_dir) == decoy_dir / "alpha-saas" / "index.html"
+    assert resolve_static_decoy_template_path("cloud_portal", decoy_dir=decoy_dir) == decoy_dir / "cloud_portal" / "index.html"
+
+    for bad_name in (
+        "flat_stray",
+        "flat_stray.html",
+        "company_landing.html",
+        "_error_layout",
+        "_hidden",
+        ".hidden",
+        "404",
+        "502",
+        "drop",
+        "proxy",
+        "redirect",
+        "none",
+        "static",
+        "error",
+        "errors",
+        "assets",
+        "empty_folder",
+        "bad space",
+        "quote'test",
+        "-leading-dash",
+        "sub.dot",
+        "<script>alert(1)</script>",
+        "a\x00b",
+        "../secret",
+    ):
+        assert resolve_static_decoy_template_path(bad_name, decoy_dir=decoy_dir) is None
+    assert not is_valid_decoy_template_name("<img src=x onerror=alert(1)>")
+    assert not is_valid_decoy_template_name("a\x00b")
+
+    monkeypatch.setattr(decoy_mod, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(backend.routes.system, "check_auth", lambda r: True)
+    orig_type = get_setting("decoy_type", "none")
+    orig_val = get_setting("decoy_value", "company_landing")
+
+    try:
+        r_tpls = client.get("/api/settings/decoy-templates")
+        assert r_tpls.status_code == 200
+        assert r_tpls.json()["success"] is True
+        assert r_tpls.json()["templates"] == ["company_landing", "alpha-saas", "cloud_portal"]
+
+        r_set = client.get("/api/settings")
+        assert r_set.status_code == 200
+        assert r_set.json()["decoy_templates"] == ["company_landing", "alpha-saas", "cloud_portal"]
+
+        # Valid folder template updates cleanly
+        r_ok = client.post("/api/settings/update", json={"decoy_type": "static", "decoy_value": "alpha-saas"})
+        assert r_ok.status_code == 200 and r_ok.json()["success"] is True
+        assert get_setting("decoy_value") == "alpha-saas"
+
+        # Invalid, flat .html, reserved, traversal, or XSS decoy values are rejected without mutating decoy_type
+        set_setting("decoy_type", "none")
+        set_setting("decoy_value", "company_landing")
+        for bad in (
+            "does_not_exist",
+            "company_landing.html",
+            "flat_stray",
+            "_error_layout",
+            "404",
+            "drop",
+            "proxy",
+            "redirect",
+            "none",
+            "errors",
+            "../escape",
+            "<script>alert(1)</script>",
+            "a\x00b",
+        ):
+            r_bad = client.post("/api/settings/update", json={"decoy_type": "static", "decoy_value": bad})
+            assert r_bad.status_code == 200 and r_bad.json()["success"] is False
+            assert get_setting("decoy_type") == "none"
+
+        # Invalid redirect/proxy schemes like http:evil or javascript:alert(1) are rejected
+        for bad_url in ("javascript:alert(1)", "http:evil", "https://evil.example\r\nInjected: 1"):
+            r_bad_url = client.post("/api/settings/update", json={"decoy_type": "redirect", "decoy_value": bad_url})
+            assert r_bad_url.status_code == 200 and r_bad_url.json()["success"] is False
+
+        # Switch back from tmp_path decoy_dir to real frontend/decoy for live response & header checks
+        monkeypatch.undo()
+        monkeypatch.setattr(backend.routes.system, "check_auth", lambda r: True)
+
+        # Switching from proxy URL to static without decoy_value resets invalid URL to default template
+        set_setting("decoy_type", "proxy")
+        set_setting("decoy_value", "https://wikipedia.org")
+        r_switch = client.post("/api/settings/update", json={"decoy_type": "static"})
+        assert r_switch.status_code == 200 and r_switch.json()["success"] is True
+        assert get_setting("decoy_value") == "company_landing"
+
+        # Security headers and Host-header JS escaping on real company_landing/index.html + .svg probe
+        r_decoy_html = client.get("/", headers={"Host": 'evil.example";alert(1);//'})
+        assert r_decoy_html.status_code == 200
+        assert "Boreal Edge Systems" in r_decoy_html.text
+        assert r_decoy_html.headers.get("x-content-type-options") == "nosniff"
+        assert r_decoy_html.headers.get("x-frame-options") == "SAMEORIGIN"
+        csp_html = r_decoy_html.headers.get("content-security-policy", "")
+        assert "object-src 'none'" in csp_html
+        assert "base-uri 'self'" in csp_html
+        assert 'alert(1);//' not in r_decoy_html.text
+
+        r_svg_probe = client.get("/company_landing/probe.svg")
+        csp_svg = r_svg_probe.headers.get("content-security-policy", "")
+        assert r_svg_probe.headers.get("x-content-type-options") == "nosniff"
+        assert "sandbox;" in csp_svg
+        assert "script-src 'none'" in csp_svg
+    finally:
+        set_setting("decoy_type", orig_type)
+        set_setting("decoy_value", orig_val)
+
+
+def test_host_client_blocks_false_mock_success_in_production_linux(monkeypatch, tmp_path):
+    """Mock mode (without sentinel-agent) must return explicit warnings and never fake success/enabled."""
+    hc = HostClient(socket_path=str(tmp_path / "missing.sock"))
+    hc.is_linux = True
+
+    # 1. Mock mode enabled (e.g., local dev / Windows / no system service) -> explicit warning, NOT enabled!
+    monkeypatch.setattr(HostClient, "allow_mock", property(lambda self: True))
+    for action in ("enable_bbr", "apply_optimizations", "set_ipv6_disabled", "install_warp", "connect_warp", "register_warp", "reboot_system"):
+        res = hc.send_command(action)
+        assert res["success"] is False, f"{action} must never pretend success in mock mode"
+        assert res.get("warning") is True
+        assert res.get("mock_mode") is True
+        assert res.get("agent_unavailable") is True
+        assert "enabled" not in str(res.get("msg", "")).lower()
+        assert "mock" in str(res.get("msg", "")).lower()
+
+    assert hc.send_command("get_bbr_status")["bbr_enabled"] is False
+    assert hc.send_command("get_optimization_status")["optimized"] is False
+    warp_mock_st = hc.send_command("get_warp_status")
+    assert warp_mock_st["success"] is False and warp_mock_st["installed"] is False and warp_mock_st["warning"] is True
+
+    # 2. Real Linux mode without socket -> honest system service unavailable warning
+    monkeypatch.setattr(HostClient, "allow_mock", property(lambda self: False))
+    for action in ("enable_bbr", "apply_optimizations", "set_ipv6_disabled", "install_warp", "connect_warp", "register_warp"):
+        res = hc.send_command(action)
+        assert res["success"] is False, f"{action} must fail when sentinel-agent socket is absent"
+        assert res.get("warning") is True
+        assert res.get("agent_unavailable") is True
+        assert "[Mock]" not in str(res.get("msg", ""))
+
+    warp_st = hc.send_command("get_warp_status")
+    assert warp_st["success"] is False
+    assert warp_st["installed"] is False
+    assert warp_st["connected"] is False
+    assert warp_st.get("agent_unavailable") is True
+
+
+def test_warp_agent_status_parses_disconnected_vs_connected(monkeypatch):
+    """Ensure 'Status update: Disconnected' never matches as connected=True."""
+    import subprocess
+    from host.agent import warp as host_warp
+
+    monkeypatch.setattr(host_warp, "is_warp_installed", lambda: True)
+    monkeypatch.setattr(host_warp, "load_reg_credentials", lambda: ("", ""))
+
+    class _Proc:
+        def __init__(self, rc, stdout):
+            self.returncode = rc
+            self.stdout = stdout
+            self.stderr = ""
+
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: _Proc(0, "Status update: Disconnected\n") if cmd[:2] == ["warp-cli", "status"] else _Proc(1, ""))
+    st_disc = host_warp.get_warp_status()
+    assert st_disc["installed"] is True
+    assert st_disc["connected"] is False
+
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: _Proc(0, "Status update: Connected\n") if cmd[:2] == ["warp-cli", "status"] else _Proc(1, ""))
+    st_conn = host_warp.get_warp_status()
+    assert st_conn["installed"] is True
+    assert st_conn["connected"] is True
+
+
+def test_host_optimizations_does_not_trust_stale_conf_file(monkeypatch, tmp_path):
+    """get_optimization_status() must verify real kernel procfs values, not just conf file presence."""
+    from host.agent import optimizations as host_opt
+
+    conf_only = tmp_path / "99-sentinel-profile.conf"
+    conf_only.write_text("net.ipv4.tcp_fastopen = 3\n", encoding="utf-8")
+
+    # Point procfs checks at non-existent paths -> must report False even if sysctl.d file exists
+    monkeypatch.setattr(host_opt.os.path, "exists", lambda p: False)
+    assert host_opt.get_optimization_status() is False
+
+
+
 
 

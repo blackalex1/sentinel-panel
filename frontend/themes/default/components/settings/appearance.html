@@ -1,0 +1,53 @@
+<!-- SECTION 4.5: APPEARANCE & UI THEMES -->
+<div class="settings-section-panel" id="sec-appearance" data-ui="settings.appearance.root" data-ui-kind="section">
+    <div class="glass-card settings-card">
+        <div class="appearance-header">
+            <div class="appearance-header-text">
+                <h3>
+                    <i class="fa-solid fa-palette" style="color: var(--primary);"></i>
+                    <span data-i18n="settings_appearance_title">Дизайн интерфейса</span>
+                </h3>
+                <p class="card-desc" data-i18n="settings_appearance_desc">Выберите оформление панели. Новые темы, добавленные в папку frontend/themes/, определяются автоматически.</p>
+            </div>
+            <div class="appearance-header-controls">
+                <span class="badge secondary-badge" id="settings-appearance-active-badge" data-ui="settings.appearance.activeBadge" data-ui-kind="state">default</span>
+                <button class="btn secondary-btn appearance-refresh-btn" id="btn-refresh-ui-themes" data-ui="settings.appearance.refreshBtn" type="button" data-ui-kind="action" data-ui-variant="secondary" data-ui-size="sm">
+                    <i class="fa-solid fa-arrows-rotate" id="icon-refresh-ui-themes" data-ui="settings.appearance.refreshIcon" data-ui-kind="container"></i>
+                    <span data-i18n="settings_appearance_refresh">Обновить список</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="appearance-preview-banner" id="settings-appearance-preview-note" data-ui="settings.appearance.previewNote" style="display: none;" data-ui-kind="container">
+            <i class="fa-solid fa-eye"></i>
+            <span id="settings-appearance-preview-text" data-ui="settings.appearance.previewText" data-ui-kind="text"></span>
+        </div>
+
+        <div class="appearance-themes-grid" id="settings-themes-list" data-ui="settings.appearance.themesList" data-ui-kind="list"></div>
+
+        <template id="settings-theme-card-template" data-ui="settings.appearance.themeCardTemplate" data-ui-kind="template">
+            <button type="button" class="appearance-theme-card" data-action="select-theme" data-state="inactive">
+                <div class="appearance-theme-card-head">
+                    <div class="appearance-theme-title-wrap">
+                        <span class="appearance-theme-name" data-slot="name"></span>
+                        <code class="appearance-theme-id" data-slot="id"></code>
+                    </div>
+                    <div class="appearance-theme-badges">
+                        <span class="badge appearance-mode-badge" data-slot="mode"></span>
+                        <span class="badge success-badge appearance-active-pill" data-slot="statusLabel"></span>
+                    </div>
+                </div>
+                <p class="appearance-theme-desc" data-slot="description"></p>
+                <div class="appearance-theme-meta" data-slot="meta"></div>
+            </button>
+        </template>
+
+        <div class="appearance-actions-row">
+            <span class="appearance-themes-hint" data-i18n="settings_appearance_auto_hint">Чтобы добавить новый дизайн, поместите папку темы в panel/frontend/themes/ и нажмите «Обновить список».</span>
+            <button class="btn primary-btn" id="btn-save-ui-theme" data-ui="settings.appearance.saveBtn" type="button" data-ui-kind="action" data-ui-variant="primary" data-ui-size="md">
+                <i class="fa-solid fa-check"></i>
+                <span data-i18n="settings_appearance_apply">Применить дизайн</span>
+            </button>
+        </div>
+    </div>
+</div>

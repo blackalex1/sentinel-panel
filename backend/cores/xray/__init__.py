@@ -16,7 +16,6 @@ from backend.cores.xray.core import (
 from backend.cores.xray.config import (
     generate_xray_config_json,
     write_xray_config,
-    clean_stream_settings,
 )
 from backend.cores.xray.service import (
     start_xray,
@@ -41,7 +40,6 @@ __all__ = [
     "get_geo_files_info",
     "generate_xray_config_json",
     "write_xray_config",
-    "clean_stream_settings",
     "start_xray",
     "stop_xray",
     "restart_xray",
