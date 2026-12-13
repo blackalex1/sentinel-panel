@@ -23,8 +23,18 @@ def test_server_status_via_agent(client):
     assert obj["netIO"]["down"] == 1500000
 
 
-def test_bbr_endpoints(client):
+def test_bbr_endpoints(client, monkeypatch):
     """Test BBR query and enable API endpoints with authentication."""
+    import backend.routes.system.settings_routes.network as net_routes
+
+    orig_exists = net_routes.os.path.exists
+    monkeypatch.setattr(
+        net_routes.os.path,
+        "exists",
+        lambda p: False if "tcp_congestion_control" in str(p) else orig_exists(p),
+    )
+    monkeypatch.setattr(net_routes.sys, "platform", "test-mock")
+
     client.cookies.clear()
     headers = {"Authorization": "Bearer test_bearer_token"}
 
@@ -219,9 +229,12 @@ def test_locales_endpoints(client, monkeypatch):
 def test_system_optimization_endpoints(client, monkeypatch):
     """Test network optimization status and apply endpoints."""
     from tests.conftest import mock_opt_state
-    mock_opt_state["optimized"] = False
     import backend.routes.system
+    import backend.routes.system.settings_routes.network as net_routes
+
+    mock_opt_state["optimized"] = False
     monkeypatch.setattr(backend.routes.system, "check_auth", lambda r: True)
+    monkeypatch.setattr(net_routes.sys, "platform", "test-mock")
     
     # Test GET /api/system/optimization/status
     response = client.get("/api/system/optimization/status")

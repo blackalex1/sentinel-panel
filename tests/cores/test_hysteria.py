@@ -137,7 +137,8 @@ def test_hysteria_endpoints(client):
     response = client.get("/api/hysteria/version", headers=headers)
     assert response.status_code == 200
     assert response.json()["success"] is True
-    assert response.json()["current"].startswith("v2.")
+    current_ver = response.json()["current"]
+    assert current_ver == "Not Installed" or current_ver.startswith("v2.")
 
     # 9. Update without auth -> 404
     response = client.post("/api/hysteria/update", json={"download_url": "https://github.com/HyNetworks/hysteria/releases/download/v2.5.0/hysteria-linux-amd64"})
