@@ -30,7 +30,7 @@ from ..ui import (
 )
 from ..core.git import GitManager
 from ..core.network import NetworkManager
-from ..core.sentinel_core import SentinelCoreManager
+from ..core.sentinel_core import SentinelCoreManager, resolve_panel_core_channel
 from .dependencies import DependencyManager
 from .engines import ProxyEngineManager
 from .service import ServiceManager
@@ -171,7 +171,8 @@ class ControllerRunner:
                 auto_mode=self.auto_mode,
                 force=self.force_core,
             )
-            target_ver = self.core_version or core_mgr.select_version()
+            target_channel = resolve_panel_core_channel(self.project_dir)
+            target_ver = self.core_version or core_mgr.select_version(channel=target_channel)
             if target_ver:
                 core_mgr.download_core(target_ver)
 

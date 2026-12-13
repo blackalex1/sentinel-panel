@@ -514,3 +514,38 @@ def test_update_dom_select_id_does_not_collide_with_xray():
     assert 'id="sentinel-core-version-select"' in update_html
     assert '"sentinel-core-version-select"' in update_js
     assert '"core-version-select"' not in update_js
+
+
+def test_resolve_panel_core_channel_from_version_file(tmp_path):
+    from updater.core.sentinel_core import resolve_panel_core_channel
+
+    (tmp_path / "VERSION").write_text("0.0.12-beta\n", encoding="utf-8")
+    assert resolve_panel_core_channel(str(tmp_path)) == "beta"
+
+    (tmp_path / "VERSION").write_text("0.0.12\n", encoding="utf-8")
+    assert resolve_panel_core_channel(str(tmp_path)) == "stable"
+
+
+def test_updater_sentinel_core_semver_sorting_and_beta_selection(monkeypatch, tmp_path):
+    from updater.core.downloader import Downloader
+    from updater.core.sentinel_core import SentinelCoreManager
+
+    unsorted_releases = [
+        {"tag_name": "v0.0.29", "prerelease": False, "draft": False},
+        {"tag_name": "v0.0.30-beta.2", "prerelease": True, "draft": False},
+        {"tag_name": "v0.0.30-beta.10", "prerelease": True, "draft": False},
+        {"tag_name": "v0.0.28", "prerelease": False, "draft": False},
+    ]
+    monkeypatch.setattr(Downloader, "fetch_github_api", lambda self, url, timeout=5.0: unsorted_releases)
+
+    mgr = SentinelCoreManager(bin_dir=str(tmp_path), auto_mode=True, force=False)
+    stable_ver, pre_ver, latest_any = mgr.fetch_releases()
+    assert stable_ver == "v0.0.29"
+    assert pre_ver == "v0.0.30-beta.10"
+    assert latest_any == "v0.0.30-beta.10"
+
+    monkeypatch.setattr(mgr, "get_installed_version", lambda: (True, "v0.0.29"))
+    assert mgr.select_version(channel="beta") == "v0.0.30-beta.10"
+
+    monkeypatch.setattr(mgr, "get_installed_version", lambda: (True, "v0.0.30-beta.10"))
+    assert mgr.select_version(channel="beta") is None
