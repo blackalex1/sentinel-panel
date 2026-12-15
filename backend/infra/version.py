@@ -6,8 +6,6 @@ import os
 import subprocess
 from pathlib import Path
 
-PANEL_VERSION_FALLBACK = "0.0.12-beta"
-
 
 def _resolve_panel_version() -> str:
     # 1. Environment variable override (e.g., passed via Docker ARG/ENV)
@@ -49,7 +47,7 @@ def _resolve_panel_version() -> str:
         except Exception:
             pass
 
-    return PANEL_VERSION_FALLBACK
+    return "unknown"
 
 
 PANEL_VERSION: str = _resolve_panel_version()

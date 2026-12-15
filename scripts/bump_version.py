@@ -39,24 +39,12 @@ def main() -> int:
     version_file.write_text(f"{clean_ver}\n", encoding="utf-8")
     print(f"[+] Updated VERSION -> {clean_ver}")
 
-    # 2. Update backend/infra/version.py
-    py_version_file = repo_dir / "backend" / "infra" / "version.py"
-    if py_version_file.is_file():
-        content = py_version_file.read_text(encoding="utf-8")
-        updated = re.sub(
-            r'PANEL_VERSION_FALLBACK\s*=\s*["\'].*?["\']',
-            f'PANEL_VERSION_FALLBACK = "{clean_ver}"',
-            content,
-        )
-        py_version_file.write_text(updated, encoding="utf-8")
-        print(f"[+] Updated backend/infra/version.py (PANEL_VERSION_FALLBACK -> {clean_ver})")
-
-    # 3. Optional Git Commit and Tag
+    # 2. Optional Git Commit and Tag
     if args.tag or args.push:
         tag_name = f"v{clean_ver}"
         commit_msg = f"chore(release): bump panel version to {clean_ver}"
         print(f"[+] Committing changes: {commit_msg}...")
-        subprocess.run(["git", "add", "VERSION", "backend/infra/version.py"], cwd=repo_dir, check=True)
+        subprocess.run(["git", "add", "VERSION"], cwd=repo_dir, check=True)
         subprocess.run(["git", "commit", "-m", commit_msg], cwd=repo_dir, check=True)
 
         print(f"[+] Creating git tag: {tag_name}...")

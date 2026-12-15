@@ -102,7 +102,7 @@ def test_docker_manager_cleanup_build_artifacts(monkeypatch):
 
 
 def test_dynamic_panel_version_resolution(tmp_path, monkeypatch):
-    from backend.infra.version import _resolve_panel_version, PANEL_VERSION_FALLBACK
+    from backend.infra.version import _resolve_panel_version
 
     # 1. Test environment variable priority
     monkeypatch.setenv("PANEL_VERSION", "v2.5.0")

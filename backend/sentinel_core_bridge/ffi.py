@@ -27,6 +27,12 @@ def _detect_arch() -> str:
 
 def _get_sentinel_core_bin() -> str:
     """Finds the sentinel-core binary on Windows, macOS, or Linux."""
+    import shutil
+
+    explicit_bin = os.getenv("SENTINEL_CORE_BIN_PATH", "").strip()
+    if explicit_bin and os.path.isfile(explicit_bin):
+        return explicit_bin
+
     base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     bin_dir = os.path.join(base_dir, "bin")
 
@@ -45,12 +51,19 @@ def _get_sentinel_core_bin() -> str:
         if os.path.isfile(bin_path):
             return bin_path
 
-    # Fallback to PATH
-    return f"sentinel-core{exe_ext}"
+    which_bin = shutil.which(f"sentinel-core{exe_ext}")
+    if which_bin:
+        return which_bin
+
+    return os.path.join(bin_dir, f"sentinel-core{exe_ext}")
 
 
 def _find_sentinel_core_lib_path() -> Optional[str]:
     """Finds the sentinel-core shared library (.dll, .so, .dylib) on Windows, Linux, or macOS."""
+    explicit_path = os.getenv("SENTINEL_CORE_LIB_PATH", "").strip()
+    if explicit_path and os.path.isfile(explicit_path):
+        return explicit_path
+
     base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     bin_dir = os.path.join(base_dir, "bin")
 
@@ -62,41 +75,21 @@ def _find_sentinel_core_lib_path() -> Optional[str]:
         candidates = [
             os.path.join(bin_dir, "libsentinel-core.dll"),
             os.path.join(bin_dir, f"libsentinel-core-windows-{arch}.dll"),
-            os.path.join(bin_dir, "libsentinel-core-windows-amd64.dll"),
-            os.path.join(bin_dir, "sentinel-core.dll"),
-            "libsentinel-core.dll",
-            "sentinel-core.dll",
         ]
     elif is_darwin:
         candidates = [
             os.path.join(bin_dir, "libsentinel-core.dylib"),
             os.path.join(bin_dir, f"libsentinel-core-darwin-{arch}.dylib"),
-            os.path.join(bin_dir, "sentinel-core.dylib"),
-            "libsentinel-core.dylib",
         ]
     else:
         candidates = [
             os.path.join(bin_dir, "libsentinel-core.so"),
             os.path.join(bin_dir, f"libsentinel-core-linux-{arch}.so"),
-            os.path.join(bin_dir, "libsentinel-core-linux-amd64.so"),
-            os.path.join(bin_dir, "libsentinel-core-linux-arm64.so"),
-            os.path.join(bin_dir, "sentinel-core.so"),
-            "libsentinel-core.so",
-            "sentinel-core.so",
         ]
 
     for cand in candidates:
-        if os.path.isabs(cand) and os.path.isfile(cand):
+        if os.path.isfile(cand):
             return cand
-
-    # Try finding in system paths via ctypes.util
-    try:
-        from ctypes.util import find_library
-        sys_lib = find_library("sentinel-core") or find_library("libsentinel-core")
-        if sys_lib:
-            return sys_lib
-    except Exception:
-        pass
 
     return None
 
