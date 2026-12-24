@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Dict, Any
+from typing import Any, Dict, Optional
 
 from backend.sentinel_core_bridge.ffi import (
     _ffi_call_json,

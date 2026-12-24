@@ -10,6 +10,113 @@ let cachedSchema = null;
 let currentOutboundValues = {};
 let cachedOutboundsList = Array.isArray(outboundsCache) ? outboundsCache : [];
 
+function outboundSupportsReality(proto, cap) {
+    if (cap && Array.isArray(cap.supportedSecurity) && cap.supportedSecurity.length > 0) {
+        return cap.supportedSecurity.includes("reality");
+    }
+    return proto === "vless" || proto === "trojan";
+}
+
+function defaultSecurityForProtocol(proto, cap) {
+    if (cap && cap.defaultSecurity) return cap.defaultSecurity;
+    if (proto === "vless") return "reality";
+    if (["hysteria2", "hysteria1", "trojan", "tuic", "anytls", "naive", "vmess"].includes(proto)) return "tls";
+    if (proto === "shadowtls") return "shadowtls";
+    return "none";
+}
+
+function defaultTransportForProtocol(proto, cap) {
+    if (cap && cap.defaultTransport) return cap.defaultTransport;
+    if (["hysteria2", "hysteria1", "tuic"].includes(proto)) return "quic";
+    if (proto === "masque") return "masque";
+    if (proto === "vmess") return "ws";
+    return "tcp";
+}
+
+function sanitizeOutboundValues(values, proto, engine, outboundProtocols = {}) {
+    if (!values || typeof values !== "object") return;
+    const p = String(proto || values.protocol || "vless").toLowerCase();
+    const normEngine = normalizeEngineId(engine);
+    const cap = outboundProtocols[p];
+
+    const allowedSecurities = (cap && cap.engineSecurity && normEngine && Array.isArray(cap.engineSecurity[normEngine]))
+        ? cap.engineSecurity[normEngine]
+        : (cap && Array.isArray(cap.supportedSecurity) ? cap.supportedSecurity : []);
+    if (allowedSecurities.length > 0 && !allowedSecurities.includes(values.security)) {
+        values.security = (cap && cap.defaultSecurity && allowedSecurities.includes(cap.defaultSecurity))
+            ? cap.defaultSecurity
+            : allowedSecurities[0];
+    } else if (!outboundSupportsReality(p, cap) && values.security === "reality") {
+        values.security = defaultSecurityForProtocol(p, cap);
+    }
+
+    const allowedTransports = (cap && cap.engineTransports && normEngine && Array.isArray(cap.engineTransports[normEngine]))
+        ? cap.engineTransports[normEngine]
+        : (cap && Array.isArray(cap.supportedTransports) ? cap.supportedTransports : []);
+    if (allowedTransports.length > 0 && !allowedTransports.includes(values.network)) {
+        values.network = (cap && cap.defaultTransport && allowedTransports.includes(cap.defaultTransport))
+            ? cap.defaultTransport
+            : allowedTransports[0];
+    } else if (["hysteria2", "hysteria1", "tuic"].includes(p) && !["quic", "hysteria"].includes(values.network)) {
+        values.network = defaultTransportForProtocol(p, cap);
+    }
+
+    for (const containerKey of [
+        "realitySettings", "tlsSettings", "wsSettings", "grpcSettings", "xhttpSettings",
+        "httpupgradeSettings", "httpSettings", "kcpSettings", "hysteriaSettings",
+        "vnext", "servers", "sockopt", "muxConfig",
+    ]) {
+        delete values[containerKey];
+    }
+
+    if (!outboundSupportsReality(p, cap) || values.security !== "reality") {
+        for (const k of ["publicKey", "pbk", "shortId", "sid", "spiderX", "spx", "mldsa65Verify", "pqv"]) {
+            delete values[k];
+        }
+    }
+
+    if (normEngine === "sing-box") {
+        for (const k of ["spiderX", "spx", "mldsa65Verify", "pqv", "xhttpMode", "xhttpExtra", "encryption", "headerType"]) {
+            delete values[k];
+        }
+        if (p === "hysteria2") {
+            const parseMbps = (raw) => {
+                const n = parseInt(String(raw || "").trim(), 10);
+                return Number.isFinite(n) && n > 0 ? n : 0;
+            };
+            if ((!values.upMbps || values.upMbps === 100) && values.brutalUp) {
+                const parsedUp = parseMbps(values.brutalUp);
+                if (parsedUp > 0) values.upMbps = parsedUp;
+            }
+            if ((!values.downMbps || values.downMbps === 100) && values.brutalDown) {
+                const parsedDown = parseMbps(values.brutalDown);
+                if (parsedDown > 0) values.downMbps = parsedDown;
+            }
+            delete values.brutalUp;
+            delete values.brutalDown;
+        }
+    }
+
+    if (!["hysteria2", "hysteria1"].includes(p)) {
+        for (const k of [
+            "portHopping", "hopInterval", "hopIntervalMax", "upMbps", "downMbps",
+            "brutalUp", "brutalDown", "obfs", "obfsType", "obfsPassword",
+            "bbrProfile", "brutalDebug", "disableChromeParrot", "fastOpen", "lazy",
+        ]) {
+            delete values[k];
+        }
+    }
+
+    if (!["vless", "vmess"].includes(p)) {
+        for (const k of ["flow", "encryption", "alterId", "vmessSecurity", "globalPadding", "authenticatedLength", "packetEncoding"]) {
+            delete values[k];
+        }
+        if (p !== "tuic") {
+            delete values.uuid;
+        }
+    }
+}
+
 function pickConcreteEngine(proto, cap, enginesList = [], settingsObj = null, streamObj = null, preferredEngine = "") {
     const engineIds = (Array.isArray(enginesList) ? enginesList : []).map(e => normalizeEngineId(e.id || e)).filter(Boolean);
     const capEngines = (cap && Array.isArray(cap.supportedEngines) ? cap.supportedEngines : [])
@@ -53,7 +160,13 @@ function pickConcreteEngine(proto, cap, enginesList = [], settingsObj = null, st
     if (hasSingboxMarkers && allowed.includes("sing-box")) {
         return "sing-box";
     }
-    if (streamObj && (streamObj.network === "xhttp" || streamObj.xhttpSettings || streamObj.realitySettings || streamObj.hysteriaSettings)) {
+    const canReality = outboundSupportsReality(proto, cap);
+    if (streamObj && (
+        streamObj.network === "xhttp"
+        || streamObj.xhttpSettings
+        || streamObj.hysteriaSettings
+        || (canReality && streamObj.realitySettings && !streamObj.tlsSettings && String(streamObj.security || "").toLowerCase() !== "tls")
+    )) {
         if (allowed.includes("xray-core")) return "xray-core";
     }
     if (hasPin) {
@@ -295,8 +408,13 @@ export async function openOutboundModal(id = null) {
             currentOutboundValues.lazy = Boolean(settingsObj.lazy || currentOutboundValues.lazy);
             currentOutboundValues.password = settingsObj.password || settingsObj.auth || settingsObj.auth_str || settingsObj.auth_password || currentOutboundValues.password || "";
             currentOutboundValues.uuid = settingsObj.uuid || settingsObj.id || currentOutboundValues.uuid || currentOutboundValues.password;
-            currentOutboundValues.upMbps = settingsObj.upMbps || settingsObj.up_mbps || currentOutboundValues.upMbps || 100;
-            currentOutboundValues.downMbps = settingsObj.downMbps || settingsObj.down_mbps || currentOutboundValues.downMbps || 100;
+            const parseRawMbps = (raw) => {
+                const n = parseInt(String(raw || "").trim(), 10);
+                return Number.isFinite(n) && n > 0 ? n : 0;
+            };
+            const fmQuic = (streamObj.finalmask && streamObj.finalmask.quicParams) || {};
+            currentOutboundValues.upMbps = settingsObj.upMbps || settingsObj.up_mbps || parseRawMbps(settingsObj.brutalUp) || parseRawMbps(fmQuic.brutalUp) || currentOutboundValues.upMbps || 100;
+            currentOutboundValues.downMbps = settingsObj.downMbps || settingsObj.down_mbps || parseRawMbps(settingsObj.brutalDown) || parseRawMbps(fmQuic.brutalDown) || currentOutboundValues.downMbps || 100;
             currentOutboundValues.obfs = settingsObj.obfs_type || (settingsObj.obfs && typeof settingsObj.obfs === "object" ? settingsObj.obfs.type : settingsObj.obfs) || currentOutboundValues.obfs || "";
             currentOutboundValues.obfsPassword = settingsObj.obfs_password || (settingsObj.obfs && settingsObj.obfs.salamander && settingsObj.obfs.salamander.password) || (settingsObj.obfs && settingsObj.obfs.gecko && settingsObj.obfs.gecko.password) || (settingsObj.obfs && settingsObj.obfs.password) || settingsObj.obfsPassword || "";
             currentOutboundValues.sni = settingsObj.sni || settingsObj.server_name || currentOutboundValues.sni || "";
@@ -344,7 +462,9 @@ export async function openOutboundModal(id = null) {
                 if (streamObj.hysteriaSettings.obfsPassword) currentOutboundValues.obfsPassword = streamObj.hysteriaSettings.obfsPassword;
             }
 
-            if (streamObj.realitySettings) {
+            const explicitSecurity = String(streamObj.security || "").toLowerCase();
+            const canReality = outboundSupportsReality(proto, outboundProtocols[proto]);
+            if (canReality && streamObj.realitySettings && (explicitSecurity === "reality" || (!explicitSecurity && !streamObj.tlsSettings))) {
                 currentOutboundValues.security = "reality";
                 currentOutboundValues.publicKey = streamObj.realitySettings.publicKey || currentOutboundValues.publicKey;
                 currentOutboundValues.shortId = streamObj.realitySettings.shortId || currentOutboundValues.shortId;
@@ -352,36 +472,40 @@ export async function openOutboundModal(id = null) {
                 currentOutboundValues.fingerprint = streamObj.realitySettings.fingerprint || currentOutboundValues.fingerprint;
                 currentOutboundValues.sni = streamObj.realitySettings.serverName || currentOutboundValues.sni;
                 if (streamObj.realitySettings.mldsa65Verify) currentOutboundValues.mldsa65Verify = streamObj.realitySettings.mldsa65Verify;
-            } else if (streamObj.tlsSettings) {
+            } else if (explicitSecurity === "tls" || streamObj.tlsSettings || ["hysteria2", "hysteria1", "tuic", "anytls", "naive"].includes(proto)) {
                 currentOutboundValues.security = "tls";
-                currentOutboundValues.sni = streamObj.tlsSettings.serverName || currentOutboundValues.sni;
-                currentOutboundValues.fingerprint = streamObj.tlsSettings.fingerprint || currentOutboundValues.fingerprint;
-                currentOutboundValues.allowInsecure = streamObj.tlsSettings.allowInsecure === true;
-                currentOutboundValues.disableSystemRoot = streamObj.tlsSettings.disableSystemRoot === true;
-                if (streamObj.tlsSettings.pinnedPeerCertSha256) currentOutboundValues.pinnedPeerCertSha256 = streamObj.tlsSettings.pinnedPeerCertSha256;
-                if (streamObj.tlsSettings.certificatePublicKeySha256) currentOutboundValues.certificatePublicKeySha256 = streamObj.tlsSettings.certificatePublicKeySha256;
-                if (streamObj.tlsSettings.disableSni !== undefined) currentOutboundValues.disableSni = Boolean(streamObj.tlsSettings.disableSni);
-                if (streamObj.tlsSettings.fragment !== undefined || streamObj.tlsSettings.tlsFragment !== undefined) {
-                    currentOutboundValues.tlsFragment = Boolean(streamObj.tlsSettings.fragment ?? streamObj.tlsSettings.tlsFragment);
+                if (streamObj.tlsSettings) {
+                    currentOutboundValues.sni = streamObj.tlsSettings.serverName || currentOutboundValues.sni;
+                    currentOutboundValues.fingerprint = streamObj.tlsSettings.fingerprint || currentOutboundValues.fingerprint;
+                    currentOutboundValues.allowInsecure = streamObj.tlsSettings.allowInsecure === true;
+                    currentOutboundValues.disableSystemRoot = streamObj.tlsSettings.disableSystemRoot === true;
+                    if (streamObj.tlsSettings.pinnedPeerCertSha256) currentOutboundValues.pinnedPeerCertSha256 = streamObj.tlsSettings.pinnedPeerCertSha256;
+                    if (streamObj.tlsSettings.certificatePublicKeySha256) currentOutboundValues.certificatePublicKeySha256 = streamObj.tlsSettings.certificatePublicKeySha256;
+                    if (streamObj.tlsSettings.disableSni !== undefined) currentOutboundValues.disableSni = Boolean(streamObj.tlsSettings.disableSni);
+                    if (streamObj.tlsSettings.fragment !== undefined || streamObj.tlsSettings.tlsFragment !== undefined) {
+                        currentOutboundValues.tlsFragment = Boolean(streamObj.tlsSettings.fragment ?? streamObj.tlsSettings.tlsFragment);
+                    }
+                    if (streamObj.tlsSettings.recordFragment !== undefined || streamObj.tlsSettings.tlsRecordFragment !== undefined) {
+                        currentOutboundValues.tlsRecordFragment = Boolean(streamObj.tlsSettings.recordFragment ?? streamObj.tlsSettings.tlsRecordFragment);
+                    }
+                    if (streamObj.tlsSettings.fragmentFallbackDelay || streamObj.tlsSettings.tlsFragmentFallbackDelay) {
+                        currentOutboundValues.tlsFragmentFallbackDelay = streamObj.tlsSettings.fragmentFallbackDelay || streamObj.tlsSettings.tlsFragmentFallbackDelay;
+                    }
+                    if (streamObj.tlsSettings.minVersion) currentOutboundValues.minVersion = streamObj.tlsSettings.minVersion;
+                    if (streamObj.tlsSettings.maxVersion) currentOutboundValues.maxVersion = streamObj.tlsSettings.maxVersion;
+                    if (streamObj.tlsSettings.clientCertificatePath) currentOutboundValues.clientCertificatePath = streamObj.tlsSettings.clientCertificatePath;
+                    if (streamObj.tlsSettings.clientKeyPath) currentOutboundValues.clientKeyPath = streamObj.tlsSettings.clientKeyPath;
+                    if (streamObj.tlsSettings.echConfigList) currentOutboundValues.echConfigList = streamObj.tlsSettings.echConfigList;
+                    if (streamObj.tlsSettings.echQueryServerName) currentOutboundValues.echQueryServerName = streamObj.tlsSettings.echQueryServerName;
+                    if (streamObj.tlsSettings.curves) {
+                        currentOutboundValues.curves = Array.isArray(streamObj.tlsSettings.curves) ? streamObj.tlsSettings.curves.join(",") : streamObj.tlsSettings.curves;
+                    }
+                    if (streamObj.tlsSettings.alpn) {
+                        currentOutboundValues.alpn = Array.isArray(streamObj.tlsSettings.alpn) ? streamObj.tlsSettings.alpn.join(",") : streamObj.tlsSettings.alpn;
+                    }
                 }
-                if (streamObj.tlsSettings.recordFragment !== undefined || streamObj.tlsSettings.tlsRecordFragment !== undefined) {
-                    currentOutboundValues.tlsRecordFragment = Boolean(streamObj.tlsSettings.recordFragment ?? streamObj.tlsSettings.tlsRecordFragment);
-                }
-                if (streamObj.tlsSettings.fragmentFallbackDelay || streamObj.tlsSettings.tlsFragmentFallbackDelay) {
-                    currentOutboundValues.tlsFragmentFallbackDelay = streamObj.tlsSettings.fragmentFallbackDelay || streamObj.tlsSettings.tlsFragmentFallbackDelay;
-                }
-                if (streamObj.tlsSettings.minVersion) currentOutboundValues.minVersion = streamObj.tlsSettings.minVersion;
-                if (streamObj.tlsSettings.maxVersion) currentOutboundValues.maxVersion = streamObj.tlsSettings.maxVersion;
-                if (streamObj.tlsSettings.clientCertificatePath) currentOutboundValues.clientCertificatePath = streamObj.tlsSettings.clientCertificatePath;
-                if (streamObj.tlsSettings.clientKeyPath) currentOutboundValues.clientKeyPath = streamObj.tlsSettings.clientKeyPath;
-                if (streamObj.tlsSettings.echConfigList) currentOutboundValues.echConfigList = streamObj.tlsSettings.echConfigList;
-                if (streamObj.tlsSettings.echQueryServerName) currentOutboundValues.echQueryServerName = streamObj.tlsSettings.echQueryServerName;
-                if (streamObj.tlsSettings.curves) {
-                    currentOutboundValues.curves = Array.isArray(streamObj.tlsSettings.curves) ? streamObj.tlsSettings.curves.join(",") : streamObj.tlsSettings.curves;
-                }
-                if (streamObj.tlsSettings.alpn) {
-                    currentOutboundValues.alpn = Array.isArray(streamObj.tlsSettings.alpn) ? streamObj.tlsSettings.alpn.join(",") : streamObj.tlsSettings.alpn;
-                }
+            } else if (explicitSecurity === "none") {
+                currentOutboundValues.security = "none";
             }
 
             if (streamObj.tcpSettings) {
@@ -522,6 +646,7 @@ export async function openOutboundModal(id = null) {
         if (engineSelect && engineSelect.value !== activeEngine) {
             engineSelect.value = activeEngine;
         }
+        sanitizeOutboundValues(currentOutboundValues, proto, activeEngine, outboundProtocols);
         const cap = outboundProtocols[proto] || outboundProtocols["vless"] || { tabDefinitions: [] };
         syncDefaultsForProtocol(cap, currentOutboundValues, resetInvalidSelects);
         

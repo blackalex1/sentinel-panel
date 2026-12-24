@@ -108,6 +108,47 @@ export function buildOutboundPayload(vals = {}) {
         }
     }
 
+    for (const containerKey of [
+        "realitySettings", "tlsSettings", "wsSettings", "grpcSettings", "xhttpSettings",
+        "httpupgradeSettings", "httpSettings", "kcpSettings", "hysteriaSettings",
+        "vnext", "servers", "sockopt", "muxConfig",
+    ]) {
+        delete flatValues[containerKey];
+    }
+
+    const supportsReality = protocol === "vless" || protocol === "trojan";
+    if (!supportsReality && flatValues.security === "reality") {
+        if (["hysteria2", "hysteria1", "tuic", "anytls", "naive", "vmess"].includes(protocol)) {
+            flatValues.security = "tls";
+        } else if (protocol === "shadowtls") {
+            flatValues.security = "shadowtls";
+        } else {
+            flatValues.security = "none";
+        }
+    }
+    if (["hysteria2", "hysteria1", "tuic"].includes(protocol) && !["quic", "hysteria"].includes(flatValues.network)) {
+        flatValues.network = "quic";
+    }
+    if (!supportsReality || flatValues.security !== "reality") {
+        for (const k of ["publicKey", "pbk", "shortId", "sid", "spiderX", "spx", "mldsa65Verify", "pqv"]) {
+            delete flatValues[k];
+        }
+    }
+    const activeEngine = String(readRawValue("outboundModal.engine", vals._engine || "")).trim().toLowerCase();
+    if (activeEngine === "sing-box" || activeEngine === "singbox") {
+        for (const k of ["spiderX", "spx", "mldsa65Verify", "pqv", "xhttpMode", "xhttpExtra", "encryption"]) {
+            delete flatValues[k];
+        }
+    }
+    if (!["vless", "vmess"].includes(protocol)) {
+        for (const k of ["flow", "encryption", "alterId", "vmessSecurity", "globalPadding", "authenticatedLength"]) {
+            delete flatValues[k];
+        }
+    }
+    if (protocol !== "shadowtls") {
+        delete flatValues.shadowTlsVersion;
+    }
+
     return {
         protocol,
         host,

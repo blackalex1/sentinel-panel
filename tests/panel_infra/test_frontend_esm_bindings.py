@@ -467,5 +467,274 @@ console.log("OUTBOUND_IMPORT_OK");
         text=True,
         timeout=15,
     )
-    assert res.returncode == 0, f"Node ESM outbound import check failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert res.returncode == 0, f"Node ESM check failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
     assert "OUTBOUND_IMPORT_OK" in res.stdout
+
+
+def test_outbound_manual_hy2_and_xray_to_singbox_strips_residual_reality():
+    """Verify switching from VLESS REALITY (xray) to manual Hysteria 2 / Sing-box cleans residual REALITY fields."""
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node binary not available")
+
+    modal_mgr_url = (FRONTEND_JS_DIR / "modules" / "routing" / "outbound" / "modal_manager.js").resolve().as_uri()
+    payload_url = (FRONTEND_JS_DIR / "modules" / "routing" / "outbound" / "payload_builder.js").resolve().as_uri()
+
+    script = f"""
+class MockNode {{
+  constructor(tagName = "div", attrs = {{}}) {{
+    this.tagName = tagName.toUpperCase();
+    this.attributes = {{ ...attrs }};
+    this.dataset = {{}};
+    this.style = {{}};
+    this.children = [];
+    this.parentNode = null;
+    this.parentElement = null;
+    this.listeners = {{}};
+    this._value = "";
+    this._text = "";
+    this._classes = new Set();
+    this.disabled = false;
+    this.checked = false;
+    const cls = this._classes;
+    this.classList = {{
+      add: (...c) => c.forEach((x) => cls.add(x)),
+      remove: (...c) => c.forEach((x) => cls.delete(x)),
+      contains: (c) => cls.has(c),
+    }};
+    if (attrs.class) this.className = attrs.class;
+  }}
+  set className(val) {{
+    this._classes = new Set(String(val || "").split(/\\s+/).filter(Boolean));
+    this.attributes.class = val;
+  }}
+  get className() {{ return Array.from(this._classes).join(" "); }}
+  setAttribute(k, v) {{
+    this.attributes[k] = String(v);
+    if (k === "id") this.id = String(v);
+    if (k === "class") this.className = String(v);
+  }}
+  getAttribute(k) {{ return this.attributes[k] ?? null; }}
+  hasAttribute(k) {{ return k in this.attributes; }}
+  removeAttribute(k) {{ delete this.attributes[k]; }}
+  set innerHTML(html) {{ this.children = []; this._text = ""; }}
+  get innerHTML() {{ return ""; }}
+  set textContent(v) {{ this._text = String(v ?? ""); }}
+  get textContent() {{ return this._text || this.children.map((c) => c.textContent).join(""); }}
+  set innerText(v) {{ this.textContent = v; }}
+  get innerText() {{ return this.textContent; }}
+  get options() {{ return this.children.filter((c) => c.tagName === "OPTION"); }}
+  get selectedIndex() {{
+    if (this.tagName !== "SELECT") return -1;
+    const idx = this.options.findIndex((o) => String(o.value) === String(this._value));
+    return idx >= 0 ? idx : (this.options.length > 0 ? 0 : -1);
+  }}
+  set selectedIndex(idx) {{
+    const opts = this.options;
+    if (opts[idx]) this._value = opts[idx].value;
+  }}
+  get value() {{
+    if (this.tagName === "SELECT") {{
+      const opts = this.options;
+      if (opts.some((o) => String(o.value) === String(this._value))) return this._value;
+      return opts.length > 0 ? opts[0].value : "";
+    }}
+    return this._value;
+  }}
+  set value(v) {{
+    const s = String(v ?? "");
+    if (this.tagName === "SELECT") {{
+      const opts = this.options;
+      if (opts.some((o) => String(o.value) === s)) this._value = s;
+      else if (opts.length === 0) this._value = "";
+    }} else {{
+      this._value = s;
+    }}
+  }}
+  appendChild(child) {{
+    if (child.parentNode && child.parentNode !== this) {{
+      child.parentNode.children = child.parentNode.children.filter((c) => c !== child);
+    }}
+    child.parentNode = this;
+    child.parentElement = this;
+    this.children.push(child);
+    if (this.tagName === "SELECT" && child.tagName === "OPTION" && this._value === "") this._value = child.value;
+    return child;
+  }}
+  insertBefore(newChild, refChild) {{
+    const idx = this.children.indexOf(refChild);
+    newChild.parentNode = this;
+    newChild.parentElement = this;
+    if (idx >= 0) this.children.splice(idx, 0, newChild);
+    else this.children.push(newChild);
+    return newChild;
+  }}
+  addEventListener(type, fn) {{ (this.listeners[type] ||= []).push(fn); }}
+  dispatchEvent(ev) {{
+    for (const fn of (this.listeners[ev.type] || [])) fn({{ target: this, currentTarget: this, type: ev.type, preventDefault() {{}}, stopPropagation() {{}} }});
+    if (ev.type === "change" && typeof this.onchange === "function") this.onchange({{ target: this }});
+    return true;
+  }}
+  matches(sel) {{
+    if (sel.includes(":not([data-custom-select-init])")) return this.tagName === "SELECT" && !this.dataset.customSelectInit;
+    if (sel === "select[data-custom-select-init]") return this.tagName === "SELECT" && Boolean(this.dataset.customSelectInit);
+    const du = sel.match(/^\\[data-ui="([^"]+)"\\]$/);
+    if (du) return this.attributes["data-ui"] === du[1];
+    return this.tagName.toLowerCase() === sel.toLowerCase();
+  }}
+  _collectAll(out = []) {{
+    for (const c of this.children) {{ out.push(c); c._collectAll(out); }}
+    return out;
+  }}
+  querySelectorAll(sel) {{ return this._collectAll().filter((n) => n.matches(sel)); }}
+  querySelector(sel) {{ return this.querySelectorAll(sel)[0] || null; }}
+  closest() {{ return null; }}
+}}
+
+const root = new MockNode("div", {{ id: "outbound-modal", "data-ui": "outboundModal.root" }});
+const formEl = new MockNode("form", {{ id: "outbound-form", "data-ui": "outboundModal.form" }});
+formEl.reset = () => {{}};
+const idEl = new MockNode("input", {{ id: "ob-id", "data-ui": "outboundModal.id" }});
+const protoSel = new MockNode("select", {{ id: "ob-protocol", "data-ui": "outboundModal.protocol" }});
+const engSel = new MockNode("select", {{ id: "ob-engine", "data-ui": "outboundModal.engine" }});
+const tabsEl = new MockNode("div", {{ id: "outbound-modal-tabs", "data-ui": "outboundModal.tabsContainer" }});
+const schemaEl = new MockNode("div", {{ id: "outbound-schema-container", "data-ui": "outboundModal.schemaContainer" }});
+const fbSel = new MockNode("select", {{ id: "ob-fallback", "data-ui": "outboundModal.fallbackOutbound" }});
+formEl.appendChild(idEl);
+formEl.appendChild(protoSel);
+formEl.appendChild(engSel);
+formEl.appendChild(tabsEl);
+formEl.appendChild(schemaEl);
+formEl.appendChild(fbSel);
+root.appendChild(formEl);
+
+globalThis.window = {{ innerHeight: 900, location: {{ pathname: "/ui_test/", search: "" }}, addEventListener() {{}}, dispatchEvent() {{}} }};
+globalThis.localStorage = {{ getItem() {{ return "ru"; }}, setItem() {{}} }};
+globalThis.Event = class Event {{ constructor(type) {{ this.type = type; }} }};
+globalThis.CustomEvent = class CustomEvent {{ constructor(type, opts) {{ this.type = type; this.detail = opts?.detail; }} }};
+globalThis.MutationObserver = class MutationObserver {{ observe() {{}} disconnect() {{}} }};
+globalThis.document = {{
+  cookie: "",
+  body: root,
+  addEventListener() {{}},
+  removeEventListener() {{}},
+  createElement(tag) {{ return new MockNode(tag); }},
+  getElementById(id) {{ return root._collectAll().find((n) => n.id === id) || null; }},
+  querySelector(sel) {{ return root.matches(sel) ? root : root.querySelector(sel); }},
+  querySelectorAll(sel) {{ const r = root.matches(sel) ? [root] : []; return r.concat(root.querySelectorAll(sel)); }},
+}};
+
+const mockSchema = {{
+  engines: [
+    {{ id: "xray-core", name: "Xray Core" }},
+    {{ id: "sing-box", name: "Sing-box" }},
+    {{ id: "hysteria2", name: "Hysteria 2" }},
+  ],
+  outboundProtocols: {{
+    vless: {{
+      displayName: "VLESS",
+      defaultTransport: "tcp",
+      defaultSecurity: "reality",
+      supportedEngines: ["xray-core", "sing-box"],
+      supportedSecurity: ["reality", "tls", "none"],
+      supportedTransports: ["tcp", "ws", "grpc", "xhttp"],
+      engineTransports: {{ "xray-core": ["tcp", "ws", "grpc", "xhttp"], "sing-box": ["tcp", "ws", "grpc"] }},
+      engineSecurity: {{ "xray-core": ["reality", "tls", "none"], "sing-box": ["reality", "tls", "none"] }},
+      tabDefinitions: [],
+    }},
+    hysteria2: {{
+      displayName: "Hysteria 2",
+      defaultTransport: "quic",
+      defaultSecurity: "tls",
+      supportedEngines: ["xray-core", "sing-box", "hysteria2"],
+      supportedSecurity: ["tls"],
+      supportedTransports: ["quic"],
+      engineTransports: {{ "xray-core": ["quic"], "sing-box": ["quic"], "hysteria2": ["quic"] }},
+      engineSecurity: {{ "xray-core": ["tls"], "sing-box": ["tls"], "hysteria2": ["tls"] }},
+      tabDefinitions: [],
+    }},
+  }},
+}};
+
+const existingXrayReality = {{
+  id: 42,
+  remark: "Xray VLESS",
+  protocol: "vless",
+  tag: "vless-xr",
+  enable: 1,
+  settings: JSON.stringify({{ vnext: [{{ address: "198.51.100.1", port: 443, users: [{{ id: "11111111-1111-4111-8111-111111111111", flow: "xtls-rprx-vision", encryption: "none" }}] }}] }}),
+  stream_settings: JSON.stringify({{
+    network: "xhttp",
+    security: "reality",
+    realitySettings: {{ serverName: "www.microsoft.com", publicKey: "pbk-xr", shortId: "ab12", spiderX: "/xr", mldsa65Verify: "pqv-xr", fingerprint: "chrome" }},
+  }}),
+}};
+
+globalThis.fetch = async (url) => {{
+  const u = String(url);
+  if (u.includes("/api/schema/capabilities")) return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: mockSchema }}) }};
+  if (u.includes("/api/routing/outbounds")) return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: [existingXrayReality] }}) }};
+  return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: [] }}) }};
+}};
+
+const modalMgr = await import({modal_mgr_url!r});
+const payloadBuilder = await import({payload_url!r});
+
+// 1. Create new modal starts at VLESS Reality; switching to Sing-box + Hysteria2 must clear REALITY defaults.
+await modalMgr.openOutboundModal();
+engSel.value = "sing-box";
+engSel.onchange();
+protoSel.value = "hysteria2";
+protoSel.onchange();
+modalMgr.setCurrentOutboundValues({{
+  host: "hy2.manual.test",
+  port: 443,
+  password: "pw",
+  portHopping: "40000-50000",
+  hopInterval: "30s",
+  upMbps: 50,
+  downMbps: 150,
+  obfs: "salamander",
+  obfsPassword: "obpw",
+  sni: "hy2.manual.test",
+}});
+const manualHy2 = payloadBuilder.buildOutboundPayload(modalMgr.getCurrentOutboundValues()).flatValues;
+if (manualHy2.security !== "tls" || manualHy2.network !== "quic") {{
+  throw new Error(`Expected HY2 security=tls network=quic, got security=${{manualHy2.security}} network=${{manualHy2.network}}`);
+}}
+if (manualHy2.publicKey || manualHy2.shortId || manualHy2.spiderX || manualHy2.mldsa65Verify || manualHy2.realitySettings) {{
+  throw new Error(`Unexpected residual REALITY fields on manual HY2: ${{JSON.stringify(manualHy2)}}`);
+}}
+if (manualHy2.portHopping !== "40000-50000" || manualHy2.hopInterval !== "30s" || manualHy2.obfs !== "salamander" || manualHy2.obfsPassword !== "obpw") {{
+  throw new Error(`Missing HY2 fields: ${{JSON.stringify(manualHy2)}}`);
+}}
+
+// 2. Edit existing Xray VLESS REALITY (xhttp + spiderX + mldsa65Verify) and switch to Sing-box -> strips Xray-only REALITY & xhttp fields.
+await modalMgr.openOutboundModal(42);
+engSel.value = "sing-box";
+engSel.onchange();
+const switchedSb = payloadBuilder.buildOutboundPayload(modalMgr.getCurrentOutboundValues()).flatValues;
+if (switchedSb.network !== "tcp" || switchedSb.spiderX || switchedSb.mldsa65Verify || switchedSb.realitySettings) {{
+  throw new Error(`Expected Sing-box switch to strip spiderX/mldsa65Verify/xhttp, got: ${{JSON.stringify(switchedSb)}}`);
+}}
+if (switchedSb.security !== "reality" || switchedSb.publicKey !== "pbk-xr") {{
+  throw new Error(`Expected VLESS REALITY core params preserved for Sing-box, got: ${{JSON.stringify(switchedSb)}}`);
+}}
+
+// 3. Switch protocol from VLESS REALITY to Hysteria2 -> strips all REALITY fields.
+protoSel.value = "hysteria2";
+protoSel.onchange();
+const switchedHy2 = payloadBuilder.buildOutboundPayload(modalMgr.getCurrentOutboundValues()).flatValues;
+if (switchedHy2.security !== "tls" || switchedHy2.network !== "quic" || switchedHy2.publicKey || switchedHy2.shortId || switchedHy2.realitySettings) {{
+  throw new Error(`Expected switching VLESS REALITY -> HY2 to strip REALITY completely, got: ${{JSON.stringify(switchedHy2)}}`);
+}}
+console.log("OUTBOUND_REALITY_CLEANUP_OK");
+"""
+    res = subprocess.run(
+        [node_bin, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert res.returncode == 0, f"Node ESM REALITY cleanup check failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert "OUTBOUND_REALITY_CLEANUP_OK" in res.stdout
