@@ -477,7 +477,9 @@ export async function openOutboundModal(id = null) {
                 if (streamObj.tlsSettings) {
                     currentOutboundValues.sni = streamObj.tlsSettings.serverName || currentOutboundValues.sni;
                     currentOutboundValues.fingerprint = streamObj.tlsSettings.fingerprint || currentOutboundValues.fingerprint;
-                    currentOutboundValues.allowInsecure = streamObj.tlsSettings.allowInsecure === true;
+                    if (streamObj.tlsSettings.allowInsecure !== undefined || streamObj.tlsSettings.insecure !== undefined) {
+                        currentOutboundValues.allowInsecure = Boolean(streamObj.tlsSettings.allowInsecure ?? streamObj.tlsSettings.insecure);
+                    }
                     currentOutboundValues.disableSystemRoot = streamObj.tlsSettings.disableSystemRoot === true;
                     if (streamObj.tlsSettings.pinnedPeerCertSha256) currentOutboundValues.pinnedPeerCertSha256 = streamObj.tlsSettings.pinnedPeerCertSha256;
                     if (streamObj.tlsSettings.certificatePublicKeySha256) currentOutboundValues.certificatePublicKeySha256 = streamObj.tlsSettings.certificatePublicKeySha256;

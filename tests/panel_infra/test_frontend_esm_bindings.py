@@ -379,13 +379,19 @@ const mockSchema = {{
   }},
 }};
 
+let fetchCertPinCalls = 0;
 globalThis.fetch = async (url, init) => {{
   const u = String(url);
   if (u.includes("/api/schema/capabilities")) return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: mockSchema }}) }};
+  if (u.includes("/api/routing/outbounds/fetch-cert-pin")) {{
+    fetchCertPinCalls += 1;
+    return {{ status: 200, ok: true, json: async () => ({{ success: true, pinSha256: "deadbeef" }}) }};
+  }}
   if (u.includes("/api/routing/outbounds/parse-link")) {{
     const body = JSON.parse(init.body || "{{}}");
     if (body.link.startsWith("hysteria2://")) {{
-      return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: {{ protocol: "hysteria2", address: "hy2.sentinel.test", port: 443, password: "pw", sni: "hy2.sentinel.test", name: "Hy2" }} }}) }};
+      const insecure = body.link.includes("insecure=1");
+      return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: {{ protocol: "hysteria2", address: "hy2.sentinel.test", port: 443, password: "pw", sni: "hy2.sentinel.test", insecure, name: "Hy2" }} }}) }};
     }}
     if (body.link.startsWith("tuic://")) {{
       return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: {{ protocol: "tuic", address: "tuic.sentinel.test", port: 443, uuid: "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb", password: "pw", sni: "tuic.sentinel.test", name: "Tuic" }} }}) }};
@@ -458,6 +464,16 @@ if (importEl.value !== "hysteria2://pw@hy2.sentinel.test:443?sni=hy2.sentinel.te
 }}
 if (protoSel.value !== "hysteria2" || engSel.value !== "hysteria2") {{
   throw new Error(`Expected hysteria2/hysteria2 after paste button click, got ${{protoSel.value}} / ${{engSel.value}}`);
+}}
+
+// 5. Importing hysteria2:// with ?insecure=1 must keep allowInsecure=true and NOT call TCP fetch-cert-pin
+importEl.value = "hysteria2://pw@hy2.sentinel.test:8443?sni=hy2.sentinel.test&insecure=1#Hy2Insecure";
+await importEl.listeners.input[0]({{ target: importEl }});
+if (fetchCertPinCalls !== 0) {{
+  throw new Error(`Expected no TCP fetch-cert-pin calls for hysteria2://?insecure=1, got ${{fetchCertPinCalls}}`);
+}}
+if (modalMgr.getCurrentOutboundValues().allowInsecure !== true) {{
+  throw new Error(`Expected allowInsecure=true preserved on hysteria2://?insecure=1 import, got ${{JSON.stringify(modalMgr.getCurrentOutboundValues())}}`);
 }}
 console.log("OUTBOUND_IMPORT_OK");
 """
@@ -727,6 +743,29 @@ protoSel.onchange();
 const switchedHy2 = payloadBuilder.buildOutboundPayload(modalMgr.getCurrentOutboundValues()).flatValues;
 if (switchedHy2.security !== "tls" || switchedHy2.network !== "quic" || switchedHy2.publicKey || switchedHy2.shortId || switchedHy2.realitySettings) {{
   throw new Error(`Expected switching VLESS REALITY -> HY2 to strip REALITY completely, got: ${{JSON.stringify(switchedHy2)}}`);
+}}
+
+// 4. Editing existing HY2 outbound with settings.insecure=true and tlsSettings without allowInsecure preserves allowInsecure,
+//    and payloadBuilder strips stale legacy insecure/allow_insecure aliases when allowInsecure is unchecked.
+const existingHy2Legacy = {{
+  id: 77,
+  remark: "HY2 Legacy",
+  protocol: "hysteria2",
+  tag: "hy2-legacy",
+  enable: 1,
+  settings: JSON.stringify({{ server: "203.0.113.20", port: 8443, password: "pw", insecure: true }}),
+  stream_settings: JSON.stringify({{ network: "quic", security: "tls", tlsSettings: {{ serverName: "hy2.example.test", pinnedPeerCertSha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }} }}),
+}};
+globalThis.fetch = async (url) => {{
+  const u = String(url);
+  if (u.includes("/api/schema/capabilities")) return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: mockSchema }}) }};
+  if (u.includes("/api/routing/outbounds")) return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: [existingHy2Legacy] }}) }};
+  return {{ status: 200, ok: true, json: async () => ({{ success: true, obj: [] }}) }};
+}};
+await modalMgr.openOutboundModal(77);
+const loadedHy2 = payloadBuilder.buildOutboundPayload(modalMgr.getCurrentOutboundValues()).flatValues;
+if (loadedHy2.allowInsecure !== true || "insecure" in loadedHy2 || "allow_insecure" in loadedHy2) {{
+  throw new Error(`Expected allowInsecure=true preserved and legacy insecure aliases stripped, got: ${{JSON.stringify(loadedHy2)}}`);
 }}
 console.log("OUTBOUND_REALITY_CLEANUP_OK");
 """

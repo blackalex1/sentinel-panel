@@ -634,4 +634,208 @@ def test_hysteria_v214_decoupled_obfs_masq_ech_quic_acl(client, monkeypatch, tmp
     assert validate_xray_outbound_semantics("hysteria2", {"password": "p"}, {"tlsSettings": {"pinnedPeerCertSha256": "deadbeef"}}) is None
 
 
+def _write_self_signed_cert(cert_path, key_path) -> str:
+    """Create an ephemeral self-signed P-256 certificate for localhost and return its PEM."""
+    import datetime
+    import ipaddress
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.datetime.now(datetime.timezone.utc)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    san = x509.SubjectAlternativeName([
+        x509.DNSName("localhost"),
+        x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+    ])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(san, critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
+    key_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+    cert_path.write_text(cert_pem, encoding="utf-8")
+    key_path.write_text(key_pem, encoding="utf-8")
+    return cert_pem
+
+
+def test_hysteria2_transit_pinned_self_signed_via_sentinel_core(tmp_path):
+    """Verify FFI transit test connects to a self-signed Hysteria 2 server using pinnedPeerCertSha256."""
+    import json
+    import socket
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from backend.routes.routing.testing import _resolve_hysteria_bin_path
+    from backend.sentinel_core_bridge import (
+        cert_pin_from_pem,
+        normalize_outbound_payload,
+        test_outbound_transit_via_core,
+    )
+
+    hysteria_bin = _resolve_hysteria_bin_path()
+    if not hysteria_bin:
+        pytest.skip("hysteria binary not found")
+
+    cert_path = tmp_path / "hy2-cert.pem"
+    key_path = tmp_path / "hy2-key.pem"
+    cert_pem = _write_self_signed_cert(cert_path, key_path)
+    pin_res = cert_pin_from_pem(cert_pem)
+    assert pin_res.get("success") is True, f"cert_pin_from_pem failed: {pin_res}"
+    pin_hex = pin_res["pinSha256"]
+    assert len(pin_hex) == 64
+
+    # Check normalization keeps allowInsecure=True alongside pin even with stale insecure=False.
+    norm = normalize_outbound_payload(
+        "hysteria2",
+        settings={"address": "127.0.0.1", "port": 8443, "password": "secret", "insecure": False},
+        stream_settings={
+            "security": "tls",
+            "tlsSettings": {
+                "serverName": "localhost",
+                "allowInsecure": True,
+                "pinnedPeerCertSha256": pin_hex,
+            },
+        },
+    )
+    tls_norm = norm or {}
+    assert tls_norm.get("insecure") is True
+    assert tls_norm.get("pinnedPeerCertSha256") == pin_hex
+
+    class _NoContentHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    http_srv = ThreadingHTTPServer(("127.0.0.1", 0), _NoContentHandler)
+    echo_port = http_srv.server_address[1]
+    http_thread = threading.Thread(target=http_srv.serve_forever, daemon=True)
+    http_thread.start()
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_sock:
+        udp_sock.bind(("127.0.0.1", 0))
+        hy_port = udp_sock.getsockname()[1]
+
+    srv_cfg_path = tmp_path / "hy2-server.json"
+    srv_cfg_path.write_text(
+        json.dumps({
+            "listen": f"127.0.0.1:{hy_port}",
+            "tls": {"cert": str(cert_path), "key": str(key_path)},
+            "auth": {"type": "password", "password": "PinTestPassword123"},
+        }),
+        encoding="utf-8",
+    )
+
+    ready = threading.Event()
+    logs = []
+    proc = subprocess.Popen(
+        [hysteria_bin, "server", "-c", str(srv_cfg_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+    def _drain_logs():
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            logs.append(line)
+            if "server up and running" in line.lower():
+                ready.set()
+
+    log_thread = threading.Thread(target=_drain_logs, daemon=True)
+    log_thread.start()
+
+    try:
+        assert ready.wait(timeout=5.0), f"Hysteria server failed to start:\n{''.join(logs)}"
+        test_url = f"http://127.0.0.1:{echo_port}/generate_204"
+        base_settings = {"address": "127.0.0.1", "port": hy_port, "password": "PinTestPassword123"}
+
+        # Case A: pinSHA256 set + allowInsecure=False + core=auto (must emit tls.insecure=true + pinSHA256)
+        res_pin = test_outbound_transit_via_core({
+            "protocol": "hysteria2",
+            "settings": base_settings,
+            "streamSettings": {
+                "security": "tls",
+                "tlsSettings": {
+                    "serverName": "localhost",
+                    "allowInsecure": False,
+                    "pinnedPeerCertSha256": pin_hex,
+                },
+            },
+            "core": "auto",
+            "hysteriaBinPath": hysteria_bin,
+            "timeoutMs": 5000,
+            "waitMs": 6000,
+            "testUrls": [test_url],
+        })
+        assert res_pin.get("success") is True, f"Pinned self-signed transit failed: {res_pin}; srv={''.join(logs)}"
+        assert res_pin.get("core") == "Hysteria 2"
+
+        # Case B: allowInsecure=True without pin
+        res_insecure = test_outbound_transit_via_core({
+            "protocol": "hysteria2",
+            "settings": base_settings,
+            "streamSettings": {
+                "security": "tls",
+                "tlsSettings": {
+                    "serverName": "localhost",
+                    "allowInsecure": True,
+                },
+            },
+            "core": "hysteria2",
+            "hysteriaBinPath": hysteria_bin,
+            "timeoutMs": 5000,
+            "waitMs": 6000,
+            "testUrls": [test_url],
+        })
+        assert res_insecure.get("success") is True, f"Insecure self-signed transit failed: {res_insecure}"
+
+        # Case C: wrong pinSHA256 must still reject the server cert
+        wrong_pin = ("f" if pin_hex[0] != "f" else "0") + pin_hex[1:]
+        res_wrong = test_outbound_transit_via_core({
+            "protocol": "hysteria2",
+            "settings": base_settings,
+            "streamSettings": {
+                "security": "tls",
+                "tlsSettings": {
+                    "serverName": "localhost",
+                    "allowInsecure": False,
+                    "pinnedPeerCertSha256": wrong_pin,
+                },
+            },
+            "core": "hysteria2",
+            "hysteriaBinPath": hysteria_bin,
+            "timeoutMs": 4000,
+            "waitMs": 4000,
+            "testUrls": [test_url],
+        })
+        assert res_wrong.get("success") is False, f"Wrong pin unexpectedly succeeded: {res_wrong}"
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        http_srv.shutdown()
+        http_srv.server_close()
+
+
 

@@ -162,7 +162,8 @@ export function bindLinkImporterListener() {
 
             let autoPinned = false;
             let autoPinFailed = false;
-            if (parsed.allowInsecure && !parsed.pinnedPeerCertSha256 && parsed.host) {
+            const isQuicProtocol = ["hysteria2", "hysteria1", "tuic"].includes(parsed.protocol);
+            if (!isQuicProtocol && parsed.allowInsecure && !parsed.pinnedPeerCertSha256 && parsed.host) {
                 try {
                     const pinRes = await apiFetch("/api/routing/outbounds/fetch-cert-pin", {
                         method: "POST",

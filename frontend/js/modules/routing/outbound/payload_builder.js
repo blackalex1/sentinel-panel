@@ -112,6 +112,7 @@ export function buildOutboundPayload(vals = {}) {
         "realitySettings", "tlsSettings", "wsSettings", "grpcSettings", "xhttpSettings",
         "httpupgradeSettings", "httpSettings", "kcpSettings", "hysteriaSettings",
         "vnext", "servers", "sockopt", "muxConfig",
+        "insecure", "allow_insecure",
     ]) {
         delete flatValues[containerKey];
     }
