@@ -98,8 +98,8 @@ RUN mkdir -p /app/config /app/bin /app/backups /var/run/sentinel && \
 VOLUME [ "/app/config", "/app/bin" ]
 
 # Healthcheck to monitor service status (DS-0026)
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8000/ || curl -f -k https://localhost:2053/ || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["python", "-m", "backend.infra.healthcheck"]
 
 # Entrypoint performs volume permission normalization and drops privileges to appuser
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

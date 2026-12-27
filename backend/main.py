@@ -1,9 +1,10 @@
 from backend.infra.version import PANEL_VERSION
 import asyncio
+import json
 import logging
 import time
-import json
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -80,7 +81,7 @@ async def sync_session_events_loop():
                                 tx, rx = get_user_traffic_from_db(email)
                                 details_dict = {"username": email, "tx": tx, "rx": rx}
                                 if action_type == "disconnect":
-                                    details_dict["duration"] = ev.get("duration", t("duration_a_few_seconds", lang=get_lang(), category="backend"))
+                                    details_dict["duration"] = ev["duration"]
                                 logging.info(f"[SessionTracker Sync] Recording AuditLog: action={action}, target={ip}, user={email}")
                                 log_action(
                                     username="system",
@@ -209,12 +210,31 @@ async def poll_xray_stats_loop():
         except Exception as e:
             logging.error(f"Error in stats polling: {e}")
 
+def _ensure_2fa_log_file(config_dir: Path) -> Path:
+    """Guarantees 2fa.log exists with restricted permissions before tailers attach."""
+    twofa_log = config_dir / "2fa.log"
+    if not twofa_log.exists():
+        twofa_log.touch(exist_ok=True)
+        try:
+            twofa_log.chmod(0o640)
+        except OSError:
+            pass
+    return twofa_log
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global polling_task
     # Инициализация БД
     from backend.sentinel_core_bridge import get_preset_details, sync_unified_traffic_baseline
     init_db(preset_provider=get_preset_details, on_traffic_repaired=sync_unified_traffic_baseline)
+
+    # Гарантируем наличие 2fa.log с безопасными правами при старте панели
+    try:
+        from backend.config import CONFIG_DIR
+        _ensure_2fa_log_file(CONFIG_DIR)
+    except Exception as e:
+        logging.error(f"Failed to initialize 2fa.log: {e}")
     
     # Синхронизация статуса WARP с хоста при запуске
     try:
@@ -525,6 +545,25 @@ async def acme_challenge(token: str):
     if token in ACME_CHALLENGES:
         return Response(content=ACME_CHALLENGES[token], media_type="text/plain")
     return Response(content="Challenge not found", status_code=404, media_type="text/plain")
+
+def _is_direct_loopback_request(request: Request) -> bool:
+    """Return True only for direct loopback requests without proxy-forwarding headers."""
+    client_host = request.client.host if request.client else ""
+    if client_host not in ("127.0.0.1", "::1"):
+        return False
+    for hdr in ("x-forwarded-for", "x-real-ip", "forwarded", "cf-connecting-ip", "true-client-ip"):
+        if hdr in request.headers:
+            return False
+    return True
+
+
+@app.get("/healthz")
+async def local_healthcheck(request: Request):
+    """Loopback-only container healthcheck endpoint; external requests receive standard decoy."""
+    if not _is_direct_loopback_request(request):
+        return await handle_decoy_route(request, "healthz")
+    return JSONResponse({"status": "ok"}, status_code=200)
+
 
 # Роут для отдачи приманки (Decoy) на корневом пути
 @app.get("/")
