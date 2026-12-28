@@ -13,7 +13,6 @@ body {
         radial-gradient(at 50% 0%, rgba(139, 92, 246, 0.07) 0%, transparent 50%),
         radial-gradient(at 100% 0%, rgba(6, 182, 212, 0.05) 0%, transparent 60%),
         radial-gradient(at 50% 100%, rgba(16, 185, 129, 0.04) 0%, transparent 60%);
-    background-attachment: fixed;
     color: var(--text-primary);
     overflow: hidden;
     height: 100vh;
@@ -25,7 +24,7 @@ h1, h2, h3, h4, h5, h6 {
     letter-spacing: var(--tracking-tight);
 }
 
-/* Aurora pseudo-elements promoted to compositor layer to avoid main-thread repaints */
+/* Static ambient aurora orbs so backdrop-filter layers behind glass cards stay cacheable on GPU */
 body::before {
     content: '';
     position: fixed;
@@ -36,8 +35,6 @@ body::before {
     background: radial-gradient(circle, rgba(139, 92, 246, 0.1) 0%, transparent 70%);
     z-index: 1;
     pointer-events: none;
-    will-change: transform;
-    animation: floatAurora1 22s ease-in-out infinite alternate;
 }
 
 body::after {
@@ -50,18 +47,6 @@ body::after {
     background: radial-gradient(circle, rgba(6, 182, 212, 0.08) 0%, transparent 70%);
     z-index: 1;
     pointer-events: none;
-    will-change: transform;
-    animation: floatAurora2 26s ease-in-out infinite alternate;
-}
-
-@keyframes floatAurora1 {
-    0% { transform: translate(0, 0) scale(1); }
-    100% { transform: translate(-90px, 60px) scale(1.18); }
-}
-
-@keyframes floatAurora2 {
-    0% { transform: translate(0, 0) scale(1); }
-    100% { transform: translate(90px, -60px) scale(1.22); }
 }
 
 
@@ -169,10 +154,12 @@ input, select, textarea, button {
     -webkit-background-clip: text !important;
     background-clip: text !important;
     -webkit-text-fill-color: transparent !important;
-    /* Static shadow — computed once, not per-frame */
-    filter: drop-shadow(0 0 14px rgba(139, 92, 246, 0.5));
-    animation: sentinelTextShimmer 5s linear infinite;
     display: inline-block;
+}
+
+.sidebar-brand:hover .brand-title-animated,
+.sidebar-brand:hover span {
+    animation: sentinelTextShimmer 3s linear infinite;
 }
 
 
@@ -418,5 +405,55 @@ input, select, textarea, button {
         flex-direction: column;
         align-items: flex-start;
         gap: 15px;
+    }
+}
+
+/* Performance Mode / Reduced Motion: eliminate GPU blur & decorative animations */
+body.perf-lite {
+    --blur-glass: none;
+    --blur-modal: none;
+}
+
+body.perf-lite .glass-card,
+body.perf-lite .sidebar,
+body.perf-lite .overlay,
+body.perf-lite .modal,
+body.perf-lite .toast {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+body.perf-lite .glass-card,
+body.perf-lite .sidebar {
+    background: rgba(11, 15, 29, 0.94);
+}
+
+body.perf-lite *,
+body.perf-lite *::before,
+body.perf-lite *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body {
+        --blur-glass: none;
+        --blur-modal: none;
+    }
+    .glass-card,
+    .sidebar,
+    .overlay,
+    .modal,
+    .toast {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+    }
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
     }
 }

@@ -72,15 +72,21 @@ export class SentinelServerMascot {
         this.currentColor = { r: 16, g: 185, b: 129 };
         this.targetColor = { r: 16, g: 185, b: 129 };
 
-        // --- Optimization: gradient cache (recreated only on canvas resize) ---
+        // --- Optimization: gradient cache (recreated only on canvas resize / tint bucket change) ---
         this._cachedChassisGrad = null;
         this._cachedChassisGradW = -1;
+        this._cachedHaloGrad = null;
+        this._cachedHaloKey = "";
 
-        // --- Optimization: adaptive frame rate ---
+        // --- Optimization: adaptive frame pacing & event-driven sleep / reduced-motion ---
         this._lastRenderTime = 0;
+        this._frameTimerId = null;
+        this._loopActive = false;
+        this._reducedMotion = false;
 
         // --- Optimization: pause rendering when off-screen / tab hidden ---
-        this._isVisible = true;
+        this._inViewport = true;
+        this._isVisible = typeof document !== "undefined" ? !document.hidden : true;
         this._observer = null;
 
         this.init();
@@ -91,8 +97,19 @@ export class SentinelServerMascot {
 
         // Named handlers — stored as instance properties so destroy() can removeEventListener
         this._onResize = () => this.resize();
+        this._syncVisibility = () => {
+            const prevVisible = this._isVisible;
+            const notHidden = typeof document === "undefined" || !document.hidden;
+            this._isVisible = Boolean(this._inViewport && notHidden);
+            if (!this._isVisible) {
+                this._stopLoop();
+            } else if (!prevVisible) {
+                this.lastFrameTime = performance.now();
+                this._requestRedraw();
+            }
+        };
         this._onMouseMove = (e) => {
-            if (!this.canvas || !this.isRunning) return;
+            if (!this.canvas || !this.isRunning || this._reducedMotion) return;
             this.lastMouseMoveTime = performance.now();
             // Use cached rect — no forced layout recalculation on every pointer event
             const rect = this._canvasRect;
@@ -111,7 +128,7 @@ export class SentinelServerMascot {
             this.targetGazeY = 0;
         };
         this._onVisibilityChange = () => {
-            this._isVisible = !document.hidden;
+            this._syncVisibility();
         };
 
         window.addEventListener("resize", this._onResize);
@@ -122,11 +139,11 @@ export class SentinelServerMascot {
         if (trackTarget) {
             this._onContainerEnter = () => {
                 this.isHovered = true;
-                if (this.isRunning) this.triggerMicroSparks(4);
+                if (this.isRunning && !this._reducedMotion) this.triggerMicroSparks(4);
             };
             this._onContainerLeave = () => { this.isHovered = false; };
             this._onContainerClick = () => {
-                this.triggerShock();
+                if (!this._reducedMotion) this.triggerShock();
                 if (this.onClickCallback) this.onClickCallback();
             };
             trackTarget.addEventListener("mouseenter", this._onContainerEnter);
@@ -135,20 +152,27 @@ export class SentinelServerMascot {
             this._trackTarget = trackTarget;
         }
 
-        this.startLoop();
-
         // Pause rendering entirely when mascot is off-screen (sidebar scrolled away etc.)
         if (typeof IntersectionObserver !== 'undefined') {
             this._observer = new IntersectionObserver(
-                (entries) => { this._isVisible = entries[0].isIntersecting; },
+                (entries) => {
+                    this._inViewport = Boolean(entries[0] && entries[0].isIntersecting);
+                    this._syncVisibility();
+                },
                 { threshold: 0.01 }
             );
             this._observer.observe(this.canvas);
         }
 
-        // Pause rendering when browser tab is hidden (browser already pauses rAF, but
-        // this also stops the update() physics tick that runs before draw check)
-        document.addEventListener('visibilitychange', this._onVisibilityChange);
+        // Pause rendering when browser tab is hidden
+        if (typeof document !== "undefined") {
+            document.addEventListener('visibilitychange', this._onVisibilityChange);
+        }
+
+        this._syncVisibility();
+        if (this._isVisible) {
+            this.startLoop();
+        }
     }
 
     setOnClick(cb) {
@@ -162,6 +186,32 @@ export class SentinelServerMascot {
         }
     }
 
+    setReducedMotion(enabled) {
+        const next = Boolean(enabled);
+        if (this._reducedMotion === next) return;
+        this._reducedMotion = next;
+        if (next) {
+            this._stopLoop();
+            this.shockParticles = [];
+            this.electricArcs = [];
+            this.isShocking = false;
+            this.wakeFlash = 0;
+            this.targetGazeX = 0;
+            this.targetGazeY = 0;
+            this.gazeX = 0;
+            this.gazeY = 0;
+            this.sleepProgress = this.isRunning ? 0.0 : 1.0;
+            this.targetSleepProgress = this.sleepProgress;
+            this.eyeOpenness = this.isRunning ? 1.0 : 0.0;
+            this.eyeTargetOpenness = this.eyeOpenness;
+            this.currentColor = { ...this.targetColor };
+            this.turbineRPM = this.targetTurbineRPM;
+        } else {
+            this.lastFrameTime = performance.now();
+        }
+        this._requestRedraw();
+    }
+
     resize() {
         if (!this.canvas) return;
         const rect = this.canvas.getBoundingClientRect();
@@ -173,17 +223,22 @@ export class SentinelServerMascot {
         this.width = size;
         this.height = size;
         this.dpr = dpr;
+        this._cachedChassisGradW = -1;
+        this._cachedHaloKey = "";
 
         // Cache rect for mousemove — avoids forced layout recalculation on every pointer event
         this._canvasRect = this.canvas.getBoundingClientRect();
+        this._requestRedraw();
     }
 
     setRunningState(running) {
         if (this.isRunning !== running) {
             this.isRunning = running;
             if (running) {
-                this.wakeFlash = 1.0;
-                this.triggerMicroSparks(6);
+                if (!this._reducedMotion) {
+                    this.wakeFlash = 1.0;
+                    this.triggerMicroSparks(6);
+                }
             } else {
                 this.targetGazeX = 0;
                 this.targetGazeY = 0.25;
@@ -194,6 +249,16 @@ export class SentinelServerMascot {
         this.targetColor = running 
             ? (this.cpu > 80 ? { r: 239, g: 68, b: 68 } : { r: 16, g: 185, b: 129 })
             : { r: 139, g: 92, b: 246 };
+        if (this._reducedMotion) {
+            this.sleepProgress = this.targetSleepProgress;
+            this.eyeOpenness = this.eyeTargetOpenness;
+            this.currentColor = { ...this.targetColor };
+            this.targetGazeX = 0;
+            this.targetGazeY = 0;
+            this.gazeX = 0;
+            this.gazeY = 0;
+        }
+        this._requestRedraw();
     }
 
     setMetrics(cpu, ramPercent, speedUp, speedDown) {
@@ -211,9 +276,16 @@ export class SentinelServerMascot {
         } else {
             this.targetTurbineRPM = 0;
         }
+
+        if (this._reducedMotion) {
+            this.currentColor = { ...this.targetColor };
+            this.turbineRPM = this.targetTurbineRPM;
+        }
+        this._requestRedraw();
     }
 
     triggerMicroSparks(count = 4) {
+        if (this._reducedMotion) return;
         for (let i = 0; i < count; i++) {
             const angle = Math.random() * Math.PI * 2;
             const speed = 15 + Math.random() * 25;
@@ -227,9 +299,11 @@ export class SentinelServerMascot {
                 color: Math.random() > 0.5 ? "#22D3EE" : "#10B981"
             });
         }
+        this._requestRedraw();
     }
 
     triggerShock() {
+        if (this._reducedMotion) return;
         this.isShocking = true;
         this.shockTimer = performance.now();
 
@@ -253,61 +327,116 @@ export class SentinelServerMascot {
             this.electricArcs.push({ fromX: 20, fromY: 6, toX: 50, toY: 58, life: 0.45, color: "#22D3EE" });
             this.electricArcs.push({ fromX: 80, fromY: 6, toX: 50, toY: 58, life: 0.45, color: "#10B981" });
         }
+        this._requestRedraw();
     }
 
-    startLoop() {
-        const render = (now) => {
-            // Skip entirely when off-screen or tab hidden
-            if (!this._isVisible) {
-                this.animationFrameId = requestAnimationFrame(render);
-                return;
-            }
-
-            // Adaptive frame rate:
-            //   - Active effects (EMP/shock/particles) → 60fps for smooth burst
-            //   - Running normally                     → 30fps (imperceptible vs 60fps)
-            //   - Fully asleep (sleepProgress > 0.97)  → 4fps via setTimeout (not rAF)
-            const hasEffects = this.shockParticles.length > 0 ||
-                               this.electricArcs.length > 0 ||
-                               this.isShocking;
-            const fullyAsleep = !this.isRunning && this.sleepProgress > 0.97;
-            const targetFPS   = hasEffects ? 60 : 30;
-            const minInterval = 1000 / targetFPS;
-
-            if (!fullyAsleep && now - this._lastRenderTime < minInterval) {
-                this.animationFrameId = requestAnimationFrame(render);
-                return;
-            }
-            this._lastRenderTime = now;
-
-            const dt = Math.min((now - this.lastFrameTime) / 1000, 0.1);
-            this.lastFrameTime = now;
-
-            this.update(now, dt);
-            this.draw(now);
-
-            if (fullyAsleep) {
-                // Switch from rAF (60-144Hz) to setTimeout (~4fps) to save idle GPU/CPU cycles.
-                // rAF resumes automatically when isRunning becomes true on the next tick.
-                this._sleepTimeoutId = setTimeout(() => {
-                    this.animationFrameId = requestAnimationFrame(render);
-                }, 250);
-            } else {
-                this.animationFrameId = requestAnimationFrame(render);
-            }
-        };
-        this.animationFrameId = requestAnimationFrame(render);
-    }
-
-    destroy() {
+    _stopLoop() {
+        this._loopActive = false;
         if (this.animationFrameId) {
             cancelAnimationFrame(this.animationFrameId);
             this.animationFrameId = null;
+        }
+        if (this._frameTimerId) {
+            clearTimeout(this._frameTimerId);
+            this._frameTimerId = null;
         }
         if (this._sleepTimeoutId) {
             clearTimeout(this._sleepTimeoutId);
             this._sleepTimeoutId = null;
         }
+    }
+
+    _isSettledIdle() {
+        if (this._reducedMotion) return true;
+        if (this.isRunning) return false;
+        return (
+            this.sleepProgress > 0.985 &&
+            this.shockParticles.length === 0 &&
+            this.electricArcs.length === 0 &&
+            !this.isShocking &&
+            this.wakeFlash <= 0.01 &&
+            Math.abs(this.currentColor.r - this.targetColor.r) < 1 &&
+            Math.abs(this.currentColor.g - this.targetColor.g) < 1 &&
+            Math.abs(this.currentColor.b - this.targetColor.b) < 1
+        );
+    }
+
+    _requestRedraw() {
+        if (!this.canvas || !this._isVisible) return;
+        if (this._reducedMotion) {
+            this._stopLoop();
+            this.animationFrameId = requestAnimationFrame((now) => {
+                this.animationFrameId = null;
+                if (!this._isVisible) return;
+                this.lastFrameTime = now;
+                this._lastRenderTime = now;
+                this.draw(now);
+            });
+            return;
+        }
+        if (!this._loopActive) {
+            this.startLoop();
+        } else if (this._frameTimerId) {
+            clearTimeout(this._frameTimerId);
+            this._frameTimerId = null;
+            if (!this.animationFrameId) {
+                this.startLoop();
+            }
+        }
+    }
+
+    startLoop() {
+        if (!this.canvas || !this._isVisible) return;
+        this._stopLoop();
+        this._loopActive = true;
+
+        const tick = (now) => {
+            this.animationFrameId = null;
+            if (!this._loopActive || !this._isVisible) {
+                this._loopActive = false;
+                return;
+            }
+
+            const dt = Math.min(Math.max((now - this.lastFrameTime) / 1000, 0), 0.1);
+            this.lastFrameTime = now;
+            this._lastRenderTime = now;
+
+            if (!this._reducedMotion) {
+                this.update(now, dt);
+            }
+            this.draw(now);
+
+            if (this._isSettledIdle()) {
+                this._loopActive = false;
+                return;
+            }
+
+            // Pace timers with setTimeout before requestAnimationFrame so high-refresh displays
+            // (120-165Hz) do not wake JS every 6-8ms just to skip frames.
+            const hasEffects = (
+                this.shockParticles.length > 0 ||
+                this.electricArcs.length > 0 ||
+                this.isShocking ||
+                this.wakeFlash > 0.02
+            );
+            const isInteracting = this.isHovered || (now - this.lastMouseMoveTime < 2200);
+            const targetInterval = hasEffects ? 33 : (isInteracting ? 45 : 85);
+
+            this._frameTimerId = setTimeout(() => {
+                this._frameTimerId = null;
+                if (!this._loopActive || !this._isVisible) {
+                    this._loopActive = false;
+                    return;
+                }
+                this.animationFrameId = requestAnimationFrame(tick);
+            }, targetInterval);
+        };
+
+        this.animationFrameId = requestAnimationFrame(tick);
+    }
+
+    destroy() {
+        this._stopLoop();
         if (this._observer) {
             this._observer.disconnect();
         }
@@ -315,7 +444,9 @@ export class SentinelServerMascot {
         window.removeEventListener("resize", this._onResize);
         window.removeEventListener("mousemove", this._onMouseMove);
         window.removeEventListener("mouseleave", this._onMouseLeave);
-        document.removeEventListener('visibilitychange', this._onVisibilityChange);
+        if (typeof document !== "undefined") {
+            document.removeEventListener('visibilitychange', this._onVisibilityChange);
+        }
         if (this._trackTarget) {
             this._trackTarget.removeEventListener("mouseenter", this._onContainerEnter);
             this._trackTarget.removeEventListener("mouseleave", this._onContainerLeave);
@@ -404,7 +535,7 @@ export class SentinelServerMascot {
         const isAwake = 1 - this.sleepProgress;
         const breatheFreq = 0.0022 * (1 - this.sleepProgress * 0.55);
         const breatheAmp = 1.5 * (1 - this.sleepProgress * 0.4);
-        const breathe = Math.sin(now * breatheFreq) * breatheAmp;
+        const breathe = this._reducedMotion ? 0 : Math.sin(now * breatheFreq) * breatheAmp;
 
         let shockOffsetY = 0;
         if (this.isShocking) {
@@ -415,25 +546,30 @@ export class SentinelServerMascot {
         const mainR = Math.round(this.currentColor.r);
         const mainG = Math.round(this.currentColor.g);
         const mainB = Math.round(this.currentColor.b);
-        const mainColor = `rgb(${mainR}, ${mainG}, ${mainB})`;
         const signatureEmerald = "#10B981";
         const accentCyan = "#22D3EE";
         const armorBorderColor = this.isRunning ? (this.cpu > 80 ? "#EF4444" : signatureEmerald) : "#8B5CF6";
 
-        // 1. Radial Ambient Halo
+        // 1. Cached Radial Ambient Halo (no per-frame gradient allocation or shadowBlur)
+        const haloKey = `${w}:${Math.round(this.sleepProgress * 10)}:${mainR >> 3},${mainG >> 3},${mainB >> 3}`;
+        if (this._cachedHaloKey !== haloKey || !this._cachedHaloGrad) {
+            const haloAlpha = 0.22 * isAwake + 0.06 * this.sleepProgress;
+            const halo = ctx.createRadialGradient(0, 0, 8 * s, 0, 0, 48 * s);
+            halo.addColorStop(0, `rgba(${mainR}, ${mainG}, ${mainB}, ${haloAlpha})`);
+            halo.addColorStop(0.6, `rgba(34, 211, 238, ${0.08 * isAwake + 0.02 * this.sleepProgress})`);
+            halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+            this._cachedHaloGrad = halo;
+            this._cachedHaloKey = haloKey;
+        }
         ctx.save();
-        const haloAlpha = (0.22 * isAwake + 0.06 * this.sleepProgress);
-        const halo = ctx.createRadialGradient(fx(50), fy(52 + shockOffsetY), 8 * s, fx(50), fy(52 + shockOffsetY), 48 * s);
-        halo.addColorStop(0, `rgba(${mainR}, ${mainG}, ${mainB}, ${haloAlpha})`);
-        halo.addColorStop(0.6, `rgba(34, 211, 238, ${0.08 * isAwake + 0.02 * this.sleepProgress})`);
-        halo.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = halo;
+        ctx.translate(fx(50), fy(52 + shockOffsetY));
+        ctx.fillStyle = this._cachedHaloGrad;
         ctx.beginPath();
-        ctx.arc(fx(50), fy(52 + shockOffsetY), 48 * s, 0, Math.PI * 2);
+        ctx.arc(0, 0, 48 * s, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        // 2. Beacons & Radio Wave Pulses (Generous headroom, zero clipping)
+        // 2. Beacons & Radio Wave Pulses (no shadowBlur Gaussian pass)
         ctx.save();
         ctx.fillStyle = "#1e293b";
         ctx.strokeStyle = `rgba(34, 211, 238, ${0.5 * isAwake + 0.2 * this.sleepProgress})`;
@@ -450,17 +586,21 @@ export class SentinelServerMascot {
         ctx.fill();
         ctx.stroke();
 
-        const beaconGlow = isAwake * (8 + Math.min((this.netSpeed || 0) / (1024 * 300), 8)) + this.sleepProgress * 4;
-        ctx.fillStyle = this.isRunning ? (this.cpu > 80 ? "#EF4444" : accentCyan) : "#8B5CF6";
-        ctx.shadowColor = ctx.fillStyle;
-        ctx.shadowBlur = Math.min(beaconGlow, 6) * s;
+        const beaconColor = this.isRunning ? (this.cpu > 80 ? "#EF4444" : accentCyan) : "#8B5CF6";
+        ctx.fillStyle = beaconColor;
+        ctx.globalAlpha = 0.24 * (0.6 + 0.4 * isAwake);
+        ctx.beginPath();
+        ctx.arc(fx(20), fy(6 + shockOffsetY), 4.4 * s, 0, Math.PI * 2);
+        ctx.arc(fx(80), fy(6 + shockOffsetY), 4.4 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
         ctx.beginPath();
         ctx.arc(fx(20), fy(6 + shockOffsetY), 2.4 * s, 0, Math.PI * 2);
         ctx.arc(fx(80), fy(6 + shockOffsetY), 2.4 * s, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        if (isAwake > 0.05) {
+        if (isAwake > 0.05 && !this._reducedMotion) {
             const waveSpeed = 0.002 + Math.min((this.netSpeed || 0) / (1024 * 400), 0.006);
             const wavePhase = (now * waveSpeed) % 1;
             const waveAlpha = (0.25 + Math.min((this.netSpeed || 0) / (1024 * 1000), 0.5)) * isAwake * (1 - wavePhase);
@@ -500,10 +640,12 @@ export class SentinelServerMascot {
         ctx.fill();
 
         ctx.strokeStyle = armorBorderColor;
+        ctx.lineJoin = "round";
+        ctx.globalAlpha = 0.22 * (0.6 + 0.4 * isAwake);
+        ctx.lineWidth = (7.4 * isAwake + 5.6 * this.sleepProgress) * s;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
         ctx.lineWidth = 4.5 * s;
-        ctx.shadowColor = armorBorderColor;
-        // Reduced from 14→8: shadowBlur cost is roughly O(r²), halving saves ~75% GPU on this stroke
-        ctx.shadowBlur = (8 * isAwake + 4 * this.sleepProgress) * s;
         ctx.stroke();
 
         ctx.fillStyle = `rgba(16, 185, 129, ${0.45 * isAwake + 0.15 * this.sleepProgress})`;
@@ -566,13 +708,17 @@ export class SentinelServerMascot {
 
             const intakeGlow = isAwake * (this.turbineRPM / 2400) * 10;
             if (intakeGlow > 0.5) {
-                ctx.strokeStyle = this.cpu > 80 ? "#EF4444" : accentCyan;
-                ctx.shadowColor = ctx.strokeStyle;
-                ctx.shadowBlur = intakeGlow * s;
-                ctx.lineWidth = 0.8 * s;
+                const intakeColor = this.cpu > 80 ? "#EF4444" : accentCyan;
+                ctx.strokeStyle = intakeColor;
+                ctx.lineWidth = 2.4 * s;
+                ctx.globalAlpha = 0.22;
                 ctx.beginPath();
                 ctx.arc(fx(tx), fy(ty + shockOffsetY), 5.8 * s, 0, Math.PI * 2);
                 ctx.stroke();
+                ctx.lineWidth = 0.9 * s;
+                ctx.globalAlpha = 0.95;
+                ctx.stroke();
+                ctx.globalAlpha = 1;
             }
 
             ctx.save();
@@ -617,45 +763,57 @@ export class SentinelServerMascot {
         const currentAperture = Math.max(0.08, this.eyeOpenness * isAwake);
 
         ctx.save();
-        ctx.fillStyle = this.isRunning ? (this.cpu > 80 ? "#EF4444" : accentCyan) : "#8B5CF6";
-        ctx.shadowColor = ctx.fillStyle;
-        // Reduced 14→9: eyes are large fills — shadow cost scales with area × blur²
-        ctx.shadowBlur = (9 * isAwake + 4 * this.sleepProgress) * s;
+        const eyeColor = this.isRunning ? (this.cpu > 80 ? "#EF4444" : accentCyan) : "#8B5CF6";
+        ctx.fillStyle = eyeColor;
+        ctx.strokeStyle = eyeColor;
+        ctx.lineJoin = "round";
 
         if (currentAperture > 0.18) {
-            // Left Sharp Eye
-            ctx.beginPath();
-            ctx.moveTo(fx(28) + eyeOffsetGx, fy(34 + shockOffsetY) + eyeOffsetGy);
-            ctx.lineTo(fx(43) + eyeOffsetGx, fy(34 + shockOffsetY) + eyeOffsetGy);
-            ctx.lineTo(fx(41) + eyeOffsetGx, fy(34 + shockOffsetY) + 7.2 * s * currentAperture + eyeOffsetGy);
-            ctx.lineTo(fx(30) + eyeOffsetGx, fy(34 + shockOffsetY) + 7.2 * s * currentAperture + eyeOffsetGy);
-            ctx.closePath();
-            ctx.fill();
-
-            // Right Sharp Eye
-            ctx.beginPath();
-            ctx.moveTo(fx(57) + eyeOffsetGx, fy(34 + shockOffsetY) + eyeOffsetGy);
-            ctx.lineTo(fx(72) + eyeOffsetGx, fy(34 + shockOffsetY) + eyeOffsetGy);
-            ctx.lineTo(fx(70) + eyeOffsetGx, fy(34 + shockOffsetY) + 7.2 * s * currentAperture + eyeOffsetGy);
-            ctx.lineTo(fx(59) + eyeOffsetGx, fy(34 + shockOffsetY) + 7.2 * s * currentAperture + eyeOffsetGy);
-            ctx.closePath();
-            ctx.fill();
+            const drawSharpEyePath = (x1, x2, x3, x4, yTop) => {
+                ctx.beginPath();
+                ctx.moveTo(x1, yTop);
+                ctx.lineTo(x2, yTop);
+                ctx.lineTo(x3, yTop + 7.2 * s * currentAperture);
+                ctx.lineTo(x4, yTop + 7.2 * s * currentAperture);
+                ctx.closePath();
+                ctx.globalAlpha = 0.22;
+                ctx.lineWidth = 3.2 * s;
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+                ctx.fill();
+            };
+            // Left & Right Sharp Eyes
+            drawSharpEyePath(
+                fx(28) + eyeOffsetGx, fx(43) + eyeOffsetGx,
+                fx(41) + eyeOffsetGx, fx(30) + eyeOffsetGx,
+                fy(34 + shockOffsetY) + eyeOffsetGy
+            );
+            drawSharpEyePath(
+                fx(57) + eyeOffsetGx, fx(72) + eyeOffsetGx,
+                fx(70) + eyeOffsetGx, fx(59) + eyeOffsetGx,
+                fy(34 + shockOffsetY) + eyeOffsetGy
+            );
         } else {
             // Sleep Standby Slits
             ctx.strokeStyle = this.isRunning ? accentCyan : "#8B5CF6";
-            ctx.lineWidth = (2.2 * this.sleepProgress + 1.2 * isAwake) * s;
+            const slitWidth = (2.2 * this.sleepProgress + 1.2 * isAwake) * s;
             ctx.beginPath();
             ctx.moveTo(fx(29) + eyeOffsetGx, fy(38 + shockOffsetY) + eyeOffsetGy);
             ctx.lineTo(fx(42) + eyeOffsetGx, fy(38 + shockOffsetY) + eyeOffsetGy);
             ctx.moveTo(fx(58) + eyeOffsetGx, fy(38 + shockOffsetY) + eyeOffsetGy);
             ctx.lineTo(fx(71) + eyeOffsetGx, fy(38 + shockOffsetY) + eyeOffsetGy);
+            ctx.globalAlpha = 0.22;
+            ctx.lineWidth = slitWidth + 2.4 * s;
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+            ctx.lineWidth = slitWidth;
             ctx.stroke();
         }
         ctx.restore();
 
         // 7. Titanium-Clamped Diamond Quantum Arc Reactor
         const breathFreqCore = 0.0018 * isAwake + 0.0008 * this.sleepProgress;
-        const glowIntensity = (Math.sin(now * breathFreqCore) * 0.5 + 0.5);
+        const glowIntensity = this._reducedMotion ? 0.5 : (Math.sin(now * breathFreqCore) * 0.5 + 0.5);
         const coreColor = this.isRunning ? (this.cpu > 80 ? "#EF4444" : signatureEmerald) : "#8B5CF6";
         const centerY = 58;
 
@@ -670,62 +828,73 @@ export class SentinelServerMascot {
         ctx.fill();
         ctx.stroke();
 
-        // Outer Solid Diamond Shell (Razor Sharp)
+        // Outer Solid Diamond Shell (no shadowBlur Gaussian pass)
         ctx.fillStyle = coreColor;
-        ctx.shadowColor = coreColor;
-        // Reduced 10+8→7+5; wakeFlash 25→18 (still prominent, just shorter blur radius)
-        ctx.shadowBlur = (7 + glowIntensity * 5 * isAwake + this.wakeFlash * 18) * s;
+        ctx.strokeStyle = coreColor;
+        ctx.lineJoin = "round";
         ctx.beginPath();
         ctx.moveTo(fx(50), fy(centerY - 14 + shockOffsetY));
         ctx.lineTo(fx(64), fy(centerY + shockOffsetY));
         ctx.lineTo(fx(50), fy(centerY + 22 + shockOffsetY));
         ctx.lineTo(fx(36), fy(centerY + shockOffsetY));
         ctx.closePath();
+        ctx.globalAlpha = Math.min(0.45, (0.2 + 0.1 * glowIntensity * isAwake + this.wakeFlash * 0.25));
+        ctx.lineWidth = (3.4 + this.wakeFlash * 2.5) * s;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
         ctx.fill();
 
         // Inner Quantum Prism
-        ctx.fillStyle = this.isRunning ? (this.cpu > 80 ? "#FFA3A3" : accentCyan) : "#A78BFA";
-        ctx.shadowColor = ctx.fillStyle;
-        // Reduced 6+6→4+4
-        ctx.shadowBlur = (4 + glowIntensity * 4 * isAwake) * s;
+        const prismColor = this.isRunning ? (this.cpu > 80 ? "#FFA3A3" : accentCyan) : "#A78BFA";
+        ctx.fillStyle = prismColor;
+        ctx.strokeStyle = prismColor;
         ctx.beginPath();
         ctx.moveTo(fx(50), fy(centerY - 8 + shockOffsetY));
         ctx.lineTo(fx(58), fy(centerY + shockOffsetY));
         ctx.lineTo(fx(50), fy(centerY + 15 + shockOffsetY));
         ctx.lineTo(fx(42), fy(centerY + shockOffsetY));
         ctx.closePath();
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = 2.4 * s;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
         ctx.fill();
 
         // White Radiant Singularity Heart (Ignition flash on wakeup)
         const heartAlpha = 0.75 + glowIntensity * 0.25 * isAwake + this.wakeFlash * 0.8;
         ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1.0, heartAlpha)})`;
-        ctx.shadowColor = "#FFFFFF";
-        // Reduced 8+6→5+4; wakeFlash 20→14
-        ctx.shadowBlur = (5 + glowIntensity * 4 * isAwake + this.wakeFlash * 14) * s;
+        ctx.strokeStyle = "#FFFFFF";
         ctx.beginPath();
         ctx.moveTo(fx(50), fy(centerY - 4 + shockOffsetY));
         ctx.lineTo(fx(54), fy(centerY + shockOffsetY));
         ctx.lineTo(fx(50), fy(centerY + 6 + shockOffsetY));
         ctx.lineTo(fx(46), fy(centerY + shockOffsetY));
         ctx.closePath();
+        ctx.globalAlpha = Math.min(0.5, 0.24 + this.wakeFlash * 0.26);
+        ctx.lineWidth = 2.2 * s;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
         ctx.fill();
         ctx.restore();
 
         // 8. Electric Arcs & Click EMP Burst
         if (this.electricArcs.length > 0) {
             ctx.save();
+            ctx.lineCap = "round";
             for (const arc of this.electricArcs) {
+                const arcAlpha = Math.max(0, arc.life);
                 ctx.strokeStyle = arc.color;
-                ctx.lineWidth = 1.5 * s;
-                ctx.shadowColor = arc.color;
-                ctx.shadowBlur = 8 * s;
-                ctx.globalAlpha = Math.max(0, arc.life);
                 ctx.beginPath();
                 ctx.moveTo(fx(arc.fromX), fy(arc.fromY + shockOffsetY));
                 const midX = (arc.fromX + arc.toX) / 2 + (Math.random() - 0.5) * 8;
                 const midY = (arc.fromY + arc.toY) / 2 + (Math.random() - 0.5) * 8;
                 ctx.lineTo(fx(midX), fy(midY + shockOffsetY));
                 ctx.lineTo(fx(arc.toX), fy(arc.toY + shockOffsetY));
+                ctx.lineWidth = 3.4 * s;
+                ctx.globalAlpha = arcAlpha * 0.28;
+                ctx.stroke();
+                ctx.lineWidth = 1.5 * s;
+                ctx.globalAlpha = arcAlpha;
                 ctx.stroke();
             }
             ctx.restore();
@@ -733,14 +902,18 @@ export class SentinelServerMascot {
 
         if (this.shockParticles.length > 0) {
             ctx.save();
-            // Set shadowBlur once for all particles — avoids per-particle Gaussian raster pass
-            ctx.shadowBlur = 6 * s;
             for (const p of this.shockParticles) {
+                const pAlpha = Math.max(0, p.life);
+                const px = fx(p.x);
+                const py = fy(p.y);
                 ctx.fillStyle = p.color;
-                ctx.shadowColor = p.color;
-                ctx.globalAlpha = Math.max(0, p.life);
+                ctx.globalAlpha = pAlpha * 0.25;
                 ctx.beginPath();
-                ctx.arc(fx(p.x), fy(p.y), p.size * s, 0, Math.PI * 2);
+                ctx.arc(px, py, p.size * 2.1 * s, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = pAlpha;
+                ctx.beginPath();
+                ctx.arc(px, py, p.size * s, 0, Math.PI * 2);
                 ctx.fill();
             }
             ctx.restore();

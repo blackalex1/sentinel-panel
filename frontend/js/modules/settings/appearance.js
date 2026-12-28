@@ -1,5 +1,5 @@
 import { apiFetch } from "../../api.js";
-import { showToast } from "../../ui.js";
+import { isPerfLiteEnabled, setPerfLitePreference, showToast } from "../../ui.js";
 import { currentLang, t, tHtml, translations } from "../../i18n.js";
 import { ui } from "../../../facade/index.js";
 
@@ -8,6 +8,15 @@ let savedThemeId = "default";
 let activeThemeId = "default";
 let selectedThemeId = null;
 const boundContainers = new WeakSet();
+const boundPerfToggles = new WeakSet();
+let perfModeSyncBound = false;
+
+function syncPerfLiteToggle() {
+    const toggle = ui.el("settings.appearance.perfLiteToggle");
+    if (toggle) {
+        toggle.checked = isPerfLiteEnabled();
+    }
+}
 
 function formatTemplate(str, vars = {}) {
     let out = String(str ?? "");
@@ -178,6 +187,7 @@ export function renderThemesList() {
 }
 
 export async function loadUiThemes({ savedTheme = null, notifyOnRefresh = false } = {}) {
+    bindPerfLiteToggle();
     const refreshIcon = ui.el("settings.appearance.refreshIcon");
     if (refreshIcon) refreshIcon.classList.add("fa-spin");
 
@@ -218,7 +228,34 @@ export async function loadUiThemes({ savedTheme = null, notifyOnRefresh = false 
     }
 }
 
+function bindPerfLiteToggle() {
+    syncPerfLiteToggle();
+
+    const perfToggle = ui.el("settings.appearance.perfLiteToggle");
+    if (perfToggle && !boundPerfToggles.has(perfToggle)) {
+        boundPerfToggles.add(perfToggle);
+        perfToggle.addEventListener("change", () => {
+            const enabled = setPerfLitePreference(perfToggle.checked);
+            showToast(
+                enabled
+                    ? t("settings_appearance_perf_enabled", "Режим снижения эффектов включён")
+                    : t("settings_appearance_perf_disabled", "Стандартные визуальные эффекты включены"),
+                "info"
+            );
+        });
+    }
+
+    if (!perfModeSyncBound && typeof window !== "undefined") {
+        perfModeSyncBound = true;
+        window.addEventListener("sentinel:perf-mode-changed", () => {
+            syncPerfLiteToggle();
+        });
+    }
+}
+
 export function setupAppearanceListeners() {
+    bindPerfLiteToggle();
+
     ui.on("settings.appearance.refreshBtn", "click", async () => {
         await loadUiThemes({ notifyOnRefresh: true });
     });

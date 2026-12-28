@@ -1974,3 +1974,235 @@ console.log("UNIFIED_MODAL_ANIMATION_OK");
     res = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=15)
     assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
     assert "UNIFIED_MODAL_ANIMATION_OK" in res.stdout
+
+
+def test_gpu_optimizations_and_perf_lite_invariants():
+    """Verify CSS/Canvas GPU bloat stays removed and perf-lite/mascot work cleanly in Node ESM."""
+    themes_dir = FRONTEND_DIR / "themes"
+    mascot_src = (FRONTEND_DIR / "js" / "modules" / "dashboard" / "mascot.js").read_text(encoding="utf-8")
+    layout_css = (themes_dir / "default" / "css" / "layout.css").read_text(encoding="utf-8")
+    obsidian_css = (themes_dir / "obsidian-glass" / "css" / "theme.css").read_text(encoding="utf-8")
+    login_css = (themes_dir / "default" / "css" / "pages" / "login.css").read_text(encoding="utf-8")
+    dashboard_css = (themes_dir / "default" / "css" / "pages" / "dashboard.css").read_text(encoding="utf-8")
+    settings_css = (themes_dir / "default" / "css" / "pages" / "settings.css").read_text(encoding="utf-8")
+    ui_js = (FRONTEND_DIR / "js" / "ui.js").read_text(encoding="utf-8")
+
+    # No multi-pass Canvas shadowBlur (> 0) or 144Hz spin-skipping in mascot
+    assert not re.search(r"ctx\.shadowBlur\s*=(?!\s*0\b)", mascot_src)
+    assert "setReducedMotion" in mascot_src
+
+    # No moving aurora backgrounds under backdrop-filter and no fixed background repaints
+    for name, css_text in (("default/layout.css", layout_css), ("obsidian-glass/theme.css", obsidian_css)):
+        assert "floatAurora" not in css_text, f"Infinite aurora animation returned in {name}"
+        assert "background-attachment: fixed" not in css_text, f"Repaint-heavy fixed attachment returned in {name}"
+        assert "body.perf-lite" in css_text, f"Missing body.perf-lite override in {name}"
+
+    assert "sentinelTextShimmer" not in login_css
+    assert "statusBreathGreen" not in dashboard_css
+    assert "statusBreathRose" not in dashboard_css
+    assert "livePulse" not in dashboard_css
+    assert "pulse-update-badge" not in settings_css
+    assert "blur(20px) saturate(180%)" not in ui_js
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node binary not available")
+
+    facade_url = (FACADE_DIR / "index.js").resolve().as_uri()
+    ui_url = (FRONTEND_DIR / "js" / "ui.js").resolve().as_uri()
+    mascot_url = (FRONTEND_DIR / "js" / "modules" / "dashboard" / "mascot.js").resolve().as_uri()
+    appearance_url = (FRONTEND_DIR / "js" / "modules" / "settings" / "appearance.js").resolve().as_uri()
+
+    script = f"""
+const store = new Map();
+const winListeners = new Map();
+const docListeners = new Map();
+let matchReduced = false;
+
+function makeClassList(initial = []) {{
+  const set = new Set(initial);
+  return {{
+    add: (...cls) => cls.forEach((c) => set.add(c)),
+    remove: (...cls) => cls.forEach((c) => set.delete(c)),
+    contains: (c) => set.has(c),
+    toggle: (c, force) => {{
+      const next = force === undefined ? !set.has(c) : Boolean(force);
+      if (next) set.add(c);
+      else set.delete(c);
+      return next;
+    }},
+  }};
+}}
+
+const perfCheckbox = {{
+  id: "setting-perf-lite",
+  checked: false,
+  listeners: {{}},
+  addEventListener(type, fn) {{ (this.listeners[type] ||= []).push(fn); }},
+  removeEventListener() {{}},
+  getAttribute(k) {{ return k === "data-ui" ? "settings.appearance.perfLiteToggle" : null; }},
+  style: {{}},
+  classList: makeClassList(),
+}};
+
+const modalEl = {{
+  id: "inbound-modal",
+  animCalls: [],
+  attrs: {{ id: "inbound-modal", class: "modal", "data-ui": "inboundModal.root", "data-ui-kind": "modal" }},
+  style: {{}},
+  classList: makeClassList(["modal"]),
+  animate(kf, opt) {{ this.animCalls.push({{ kf, opt }}); return {{ onfinish: null, cancel() {{}} }}; }},
+  getAttribute(k) {{ return this.attrs[k] ?? null; }},
+  setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+  querySelectorAll() {{ return []; }},
+  querySelector() {{ return null; }},
+}};
+
+const rootBody = {{ classList: makeClassList() }};
+const rootEl = {{ classList: makeClassList() }};
+
+globalThis.CustomEvent = class CustomEvent {{
+  constructor(type, init = {{}}) {{ this.type = type; this.detail = init.detail; }}
+}};
+globalThis.localStorage = {{
+  getItem: (k) => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => store.set(k, String(v)),
+}};
+globalThis.window = {{
+  devicePixelRatio: 1,
+  innerWidth: 1280,
+  innerHeight: 720,
+  location: {{ pathname: "/", search: "" }},
+  matchMedia: () => ({{ matches: matchReduced, addEventListener() {{}} }}),
+  addEventListener(t, fn) {{ (winListeners.get(t) || winListeners.set(t, []).get(t)).push(fn); }},
+  removeEventListener(t, fn) {{
+    const arr = winListeners.get(t) || [];
+    winListeners.set(t, arr.filter((x) => x !== fn));
+  }},
+  dispatchEvent(ev) {{
+    for (const fn of (winListeners.get(ev.type) || [])) fn(ev);
+    return true;
+  }},
+}};
+globalThis.document = {{
+  hidden: false,
+  documentElement: rootEl,
+  body: rootBody,
+  addEventListener(t, fn) {{ (docListeners.get(t) || docListeners.set(t, []).get(t)).push(fn); }},
+  removeEventListener(t, fn) {{
+    const arr = docListeners.get(t) || [];
+    docListeners.set(t, arr.filter((x) => x !== fn));
+  }},
+  querySelector(sel) {{
+    if (sel.includes("perfLiteToggle") || sel === "#setting-perf-lite") return perfCheckbox;
+    if (sel.includes("inboundModal.root") || sel === "#inbound-modal") return modalEl;
+    return null;
+  }},
+  querySelectorAll() {{ return []; }},
+}};
+
+let rafCounter = 0;
+const activeRafs = new Map();
+globalThis.requestAnimationFrame = (fn) => {{
+  const id = ++rafCounter;
+  activeRafs.set(id, fn);
+  return id;
+}};
+globalThis.cancelAnimationFrame = (id) => activeRafs.delete(id);
+
+const {{ ui }} = await import({facade_url!r});
+const uiMod = await import({ui_url!r});
+const {{ SentinelServerMascot }} = await import({mascot_url!r});
+const appearanceMod = await import({appearance_url!r});
+
+// 1. Auto-detect OS prefers-reduced-motion when unset
+matchReduced = true;
+const detected = uiMod.initPerfLiteMode();
+if (!detected || !rootBody.classList.contains("perf-lite")) {{
+  throw new Error("Expected initPerfLiteMode() to honor prefers-reduced-motion when unset");
+}}
+
+// 2. Explicit user override persists and controls body.perf-lite + modal WAAPI skip
+matchReduced = false;
+uiMod.setPerfLitePreference(false);
+if (uiMod.isPerfLiteEnabled() || rootBody.classList.contains("perf-lite")) {{
+  throw new Error("Expected setPerfLitePreference(false) to clear perf-lite class");
+}}
+ui.openModal("inboundModal.root");
+if (modalEl.animCalls.length !== 1) {{
+  throw new Error("Expected normal mode to animate modal open");
+}}
+uiMod.setPerfLitePreference(true);
+ui.closeModal("inboundModal.root");
+if (modalEl.animCalls.length !== 1) {{
+  throw new Error("Expected body.perf-lite mode to skip modal WAAPI animation");
+}}
+
+// 3. Appearance toggle binds & updates preference cleanly
+appearanceMod.setupAppearanceListeners();
+if (!perfCheckbox.checked) {{
+  throw new Error("Expected perf checkbox synced to true");
+}}
+perfCheckbox.checked = false;
+for (const fn of (perfCheckbox.listeners.change || [])) fn();
+if (uiMod.isPerfLiteEnabled() || rootBody.classList.contains("perf-lite")) {{
+  throw new Error("Expected toggle change to disable perf-lite");
+}}
+
+// 4. Mascot canvas: caches halo/chassis gradients, draws zero shadowBlur, stops loops in reducedMotion & sleep & hidden
+let radialGradCalls = 0;
+let linearGradCalls = 0;
+const noop = () => {{}};
+const mockCtx = {{
+  save: noop, restore: noop, clearRect: noop, scale: noop, translate: noop, rotate: noop,
+  beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, arc: noop, rect: noop,
+  fill: noop, stroke: noop,
+  createRadialGradient: () => {{ radialGradCalls += 1; return {{ addColorStop: noop }}; }},
+  createLinearGradient: () => {{ linearGradCalls += 1; return {{ addColorStop: noop }}; }},
+}};
+const mockCanvas = {{
+  width: 0, height: 0,
+  getContext: () => mockCtx,
+  getBoundingClientRect: () => ({{ left: 0, top: 0, width: 120, height: 120 }}),
+  addEventListener: noop,
+  removeEventListener: noop,
+}};
+
+const mascot = new SentinelServerMascot(mockCanvas, null);
+mascot.draw(100);
+mascot.draw(200);
+if (radialGradCalls !== 1 || linearGradCalls !== 1) {{
+  throw new Error(`Expected gradient cache hit across frames (radial=${{radialGradCalls}}, linear=${{linearGradCalls}})`);
+}}
+
+mascot.setReducedMotion(true);
+if (activeRafs.size !== 1) {{
+  throw new Error(`Expected single on-demand draw queued for reducedMotion, got ${{activeRafs.size}}`);
+}}
+const [[singleId, singleFn]] = [...activeRafs.entries()];
+activeRafs.delete(singleId);
+singleFn(300);
+if (activeRafs.size !== 0 || mascot._loopActive) {{
+  throw new Error("Expected reducedMotion draw to schedule zero follow-up frames");
+}}
+
+mascot.setReducedMotion(false);
+mascot.setRunningState(false);
+mascot.sleepProgress = 0.99;
+mascot.currentColor = {{ ...mascot.targetColor }};
+if (mascot._isSettledIdle() !== true) {{
+  throw new Error("Expected settled sleeping mascot to report _isSettledIdle() === true");
+}}
+// Visibility change to hidden clears pending rAF
+globalThis.document.hidden = true;
+for (const fn of (docListeners.get("visibilitychange") || [])) fn();
+if (activeRafs.size !== 0 || mascot._loopActive) {{
+  throw new Error("Expected hidden tab to cancel mascot loop and clear active rAFs");
+}}
+
+mascot.destroy();
+console.log("GPU_OPTIMIZATIONS_AND_PERF_LITE_OK");
+"""
+    res = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=15)
+    assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert "GPU_OPTIMIZATIONS_AND_PERF_LITE_OK" in res.stdout

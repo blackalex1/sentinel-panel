@@ -18,10 +18,10 @@
   --bg-glass-overlay: rgba(5, 6, 10, 0.82);
   --bg-chip-active: rgba(255, 255, 255, 0.08);
 
-  /* Glass Effects */
-  --glass-blur: blur(18px) saturate(140%);
-  --blur-glass: blur(18px) saturate(140%);
-  --blur-modal: blur(22px) saturate(140%);
+  /* Glass Effects (saturate omitted to avoid extra full-screen GPU compositing pass) */
+  --glass-blur: blur(8px);
+  --blur-glass: blur(8px);
+  --blur-modal: blur(10px);
   --glass-border: rgba(255, 255, 255, 0.09);
   --glass-border-strong: rgba(255, 255, 255, 0.16);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
@@ -124,7 +124,6 @@ body {
     linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 100% 100%, 24px 24px, 24px 24px;
-  background-attachment: fixed;
   overflow-x: hidden;
 }
 
@@ -1147,9 +1146,11 @@ input[type="checkbox"]:not([data-ui-control="switch"]) {
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 0 12px rgba(139, 92, 246, 0.4));
-  animation: sentinelTextShimmer 5s linear infinite;
   display: inline-block;
+}
+
+.sidebar-brand:hover .brand-title-animated {
+  animation: sentinelTextShimmer 3s linear infinite;
 }
 
 .sidebar-nav {
@@ -1329,9 +1330,7 @@ input[type="checkbox"]:not([data-ui-control="switch"]) {
 .routing-section,
 .settings-card,
 .inbound-card {
-  background: var(--bg-surface);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+  background: rgba(21, 22, 28, 0.86);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   box-shadow: var(--glass-shadow), var(--glass-highlight);
@@ -1385,9 +1384,7 @@ input[type="checkbox"]:not([data-ui-control="switch"]) {
 }
 
 .stat-card {
-  background: var(--bg-surface);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+  background: rgba(21, 22, 28, 0.86);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   padding: 13px 15px;
@@ -1483,9 +1480,7 @@ input[type="checkbox"]:not([data-ui-control="switch"]) {
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
-  background: var(--bg-surface);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+  background: rgba(21, 22, 28, 0.86);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   box-shadow: var(--glass-shadow), var(--glass-highlight);
@@ -1857,6 +1852,45 @@ table.glass-table tbody tr:hover {
   color: var(--text-subtle);
 }
 
+.appearance-perf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 14px;
+}
+
+.appearance-perf-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.appearance-perf-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.appearance-perf-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-subtle);
+}
+
+.appearance-perf-switch {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
 .appearance-actions-row {
   display: flex;
   justify-content: space-between;
@@ -2118,4 +2152,50 @@ select[data-custom-select-init="true"] { display: none !important; }
   .settings-wrapper { flex-direction: column; }
   .settings-nav-sidebar { width: 100%; flex: none; flex-direction: row; overflow-x: auto; }
   .settings-nav-item { width: auto; flex: 0 0 auto; }
+}
+
+/* Performance Mode / Reduced Motion */
+body.perf-lite {
+  --glass-blur: none;
+  --blur-glass: none;
+  --blur-modal: none;
+}
+
+body.perf-lite .overlay,
+body.perf-lite .modal,
+body.perf-lite .app-sidebar,
+body.perf-lite .app-topbar {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(13, 14, 19, 0.96);
+}
+
+body.perf-lite *,
+body.perf-lite *::before,
+body.perf-lite *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body {
+    --glass-blur: none;
+    --blur-glass: none;
+    --blur-modal: none;
+  }
+  .overlay,
+  .modal,
+  .app-sidebar,
+  .app-topbar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

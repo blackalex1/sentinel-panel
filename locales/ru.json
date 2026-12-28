@@ -178,6 +178,10 @@
     "settings_appearance_meta_builtin": "Стандартная тема • все разделы панели",
     "settings_appearance_meta_full": "Меняет оформление и макет всех разделов панели",
     "settings_appearance_meta_overlay": "Дополняет базовую тему • меняет отдельные разделы",
+    "settings_appearance_perf_title": "Уменьшить визуальные эффекты (снижение нагрузки на GPU)",
+    "settings_appearance_perf_desc": "Отключает размытие backdrop-filter, анимации и постоянную отрисовку маскота. Рекомендуется для слабых устройств и виртуальных машин.",
+    "settings_appearance_perf_enabled": "Режим снижения нагрузки на GPU включён",
+    "settings_appearance_perf_disabled": "Стандартные визуальные эффекты включены",
     "settings_nav_backups": "Резервные копии",
     "settings_nav_backups_desc": "Бэкапы базы данных",
     "settings_nav_logs": "Журнал аудита",
@@ -1290,6 +1294,8 @@
     "update_panel_in_progress": "Обновление...",
     "update_panel_started_toast": "Запущено обновление панели. Ожидайте перезагрузки...",
     "update_initiated_toast": "Обновление успешно инициировано!",
+    "update_panel_already_running_toast": "Обновление панели уже выполняется в фоне. Ожидайте завершения...",
+    "update_panel_still_running_toast": "Сборка панели всё ещё выполняется. Не запускайте обновление повторно — страница перезагрузится после перезапуска.",
     "update_panel_done_reload": "Панель успешно обновлена до v{ver}! Перезагрузка страницы...",
     "update_wait_reload": "Ожидание завершения обновления. Перезагрузка страницы...",
     "update_start_fail": "Не удалось запустить обновление.",
@@ -1621,6 +1627,7 @@
     "update_panel_restarting": "Панель перезапускается для применения обновлённой библиотеки ядра...",
     "update_panel_restart_test_skipped": "Запрос перезапуска выполнен (в тестовом окружении пропущен).",
     "update_host_agent_accepted": "HostAgent принял команду на обновление.",
+    "update_panel_already_running": "Обновление панели уже выполняется другим процессом. Ожидайте завершения.",
     "update_script_started": "Скрипт обновления {script} запущен в фоне.",
     "update_docker_pull_started": "Запущена фоновая загрузка Docker-образов.",
     "update_docker_start_error": "Ошибка запуска обновления Docker: {error}",
@@ -2806,6 +2813,8 @@
     "docker_started_ok": "Контейнеры Docker успешно запущены с минимальным даунтаймом!",
     "docker_switch_recover": "Быстрое переключение завершилось с предупреждением: {error}. Попытка восстановления...",
     "docker_started_recovered": "Контейнеры Docker успешно запущены (восстановлено)!",
-    "docker_start_crit_err": "Критическая ошибка запуска Docker Compose: {error}"
+    "docker_start_crit_err": "Критическая ошибка запуска Docker Compose: {error}",
+    "docker_db_starting": "Контейнер PostgreSQL (sentinel-db) не запущен — запуск и ожидание готовности...",
+    "panel_update_already_running": "Другое обновление Sentinel Panel уже выполняется. Повторный запуск отменён."
   }
 }

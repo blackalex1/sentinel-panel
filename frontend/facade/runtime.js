@@ -296,6 +296,9 @@ export function createUiFacade(registry) {
     }
 
     function prefersReducedMotion() {
+        if (typeof document !== "undefined" && document.body?.classList?.contains("perf-lite")) {
+            return true;
+        }
         return typeof window !== "undefined"
             && typeof window.matchMedia === "function"
             && window.matchMedia("(prefers-reduced-motion: reduce)").matches;

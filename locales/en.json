@@ -178,6 +178,10 @@
     "settings_appearance_meta_builtin": "Built-in theme • all panel sections",
     "settings_appearance_meta_full": "Redesigns look and layout across all sections",
     "settings_appearance_meta_overlay": "Builds on built-in theme • customizes select sections",
+    "settings_appearance_perf_title": "Reduce visual effects (lower GPU usage)",
+    "settings_appearance_perf_desc": "Disables backdrop-filter blur, animations, and continuous mascot rendering. Recommended for low-power devices, VMs, and high-refresh monitors.",
+    "settings_appearance_perf_enabled": "Reduced GPU effects mode enabled",
+    "settings_appearance_perf_disabled": "Standard visual effects enabled",
     "settings_nav_backups": "Backups",
     "settings_nav_backups_desc": "Database Backups",
     "settings_nav_logs": "Audit Log",
@@ -1290,6 +1294,8 @@
     "update_panel_in_progress": "Updating...",
     "update_panel_started_toast": "Panel update started. Waiting for restart...",
     "update_initiated_toast": "Update initiated successfully!",
+    "update_panel_already_running_toast": "Panel update is already running in the background. Please wait...",
+    "update_panel_still_running_toast": "Panel build is still in progress. Do not start another update — please wait for restart.",
     "update_panel_done_reload": "Panel updated to v{ver}! Reloading page...",
     "update_wait_reload": "Waiting for update completion. Reloading page...",
     "update_start_fail": "Failed to start update.",
@@ -1621,6 +1627,7 @@
     "update_panel_restarting": "Panel is restarting to apply the updated core library...",
     "update_panel_restart_test_skipped": "Restart request completed (skipped in test environment).",
     "update_host_agent_accepted": "HostAgent accepted the update command.",
+    "update_panel_already_running": "Panel update is already running in another process. Please wait for completion.",
     "update_script_started": "Update script {script} started in background.",
     "update_docker_pull_started": "Background Docker image pull started.",
     "update_docker_start_error": "Error starting Docker update: {error}",
@@ -2806,6 +2813,8 @@
     "docker_started_ok": "Docker containers started successfully with minimal downtime!",
     "docker_switch_recover": "Quick switch finished with warning: {error}. Attempting recovery...",
     "docker_started_recovered": "Docker containers started successfully (recovered)!",
-    "docker_start_crit_err": "Critical error starting Docker Compose: {error}"
+    "docker_start_crit_err": "Critical error starting Docker Compose: {error}",
+    "docker_db_starting": "PostgreSQL container (sentinel-db) is not running — starting and waiting for readiness...",
+    "panel_update_already_running": "Another Sentinel Panel update is already running. Skipping duplicate run."
   }
 }

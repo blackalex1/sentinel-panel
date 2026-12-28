@@ -2,12 +2,14 @@
 import { translatePage, t, escapeHtml as _escapeHtml } from "./i18n.js";
 import { ui } from "../facade/index.js";
 
-window.addEventListener("show-toast", (e) => {
-    if (e.detail) {
-        const msg = e.detail.key ? t(e.detail.key, e.detail.fallback || "") : e.detail.text;
-        if (msg) showToast(msg, e.detail.type || "success");
-    }
-});
+if (typeof window !== "undefined") {
+    window.addEventListener("show-toast", (e) => {
+        if (e.detail) {
+            const msg = e.detail.key ? t(e.detail.key, e.detail.fallback || "") : e.detail.text;
+            if (msg) showToast(msg, e.detail.type || "success");
+        }
+    });
+}
 
 export function escapeHtml(value) {
     return _escapeHtml(value);
@@ -118,8 +120,8 @@ export function showConfirmDialog(options) {
         modal.style.alignItems = "center";
         modal.style.padding = "20px";
         modal.style.background = "rgba(4, 7, 18, 0.82)";
-        modal.style.backdropFilter = "blur(20px) saturate(180%)";
-        modal.style.webkitBackdropFilter = "blur(20px) saturate(180%)";
+        modal.style.backdropFilter = "var(--blur-modal, blur(8px))";
+        modal.style.webkitBackdropFilter = "var(--blur-modal, blur(8px))";
         modal.style.pointerEvents = "auto";
         modal.style.opacity = "0";
         modal.style.transition = "opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1)";
@@ -422,5 +424,79 @@ export function bindGlobalModalBackdropClose() {
 
         ui.closeModalElement(target);
     });
+}
+
+const PERF_LITE_STORAGE_KEY = "sentinel_perf_lite";
+let perfMediaBound = false;
+
+function readStoredPerfLitePreference() {
+    if (typeof localStorage === "undefined") return null;
+    try {
+        const raw = localStorage.getItem(PERF_LITE_STORAGE_KEY);
+        if (raw === "1") return true;
+        if (raw === "0") return false;
+    } catch (_e) {}
+    return null;
+}
+
+function getSystemReducedMotion() {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+    try {
+        return Boolean(window.matchMedia("(prefers-reduced-motion: reduce)")?.matches);
+    } catch (_e) {
+        return false;
+    }
+}
+
+export function isPerfLiteEnabled() {
+    if (typeof document !== "undefined" && document.body && document.body.classList) {
+        if (document.body.classList.contains("perf-lite")) return true;
+    }
+    const stored = readStoredPerfLitePreference();
+    if (stored !== null) return stored;
+    return getSystemReducedMotion();
+}
+
+export function applyPerfLiteMode(enabled) {
+    const next = Boolean(enabled);
+    if (typeof document !== "undefined") {
+        document.documentElement?.classList?.toggle("perf-lite", next);
+        document.body?.classList?.toggle("perf-lite", next);
+    }
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent !== "undefined") {
+        window.dispatchEvent(new CustomEvent("sentinel:perf-mode-changed", { detail: { enabled: next } }));
+    }
+    return next;
+}
+
+export function setPerfLitePreference(enabled) {
+    const next = Boolean(enabled);
+    if (typeof localStorage !== "undefined") {
+        try {
+            localStorage.setItem(PERF_LITE_STORAGE_KEY, next ? "1" : "0");
+        } catch (_e) {}
+    }
+    return applyPerfLiteMode(next);
+}
+
+export function initPerfLiteMode() {
+    const stored = readStoredPerfLitePreference();
+    const initial = stored !== null ? stored : getSystemReducedMotion();
+    applyPerfLiteMode(initial);
+
+    if (!perfMediaBound && typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        perfMediaBound = true;
+        try {
+            const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+            if (mq && typeof mq.addEventListener === "function") {
+                mq.addEventListener("change", (event) => {
+                    if (readStoredPerfLitePreference() === null) {
+                        applyPerfLiteMode(Boolean(event.matches));
+                    }
+                });
+            }
+        } catch (_e) {}
+    }
+    return initial;
 }
 

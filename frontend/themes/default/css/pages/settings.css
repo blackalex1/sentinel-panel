@@ -386,8 +386,7 @@
     height: 18px;
     border-radius: 50%;
     margin-left: 8px;
-    box-shadow: 0 0 10px rgba(239, 68, 68, 0.7);
-    animation: pulse-update-badge 2s infinite ease-in-out;
+    box-shadow: 0 0 8px rgba(239, 68, 68, 0.65);
 }
 
 .settings-nav-item .update-badge {
@@ -395,17 +394,6 @@
     right: 12px;
     top: 50%;
     transform: translateY(-50%);
-}
-
-@keyframes pulse-update-badge {
-    0%, 100% {
-        transform: scale(1);
-        box-shadow: 0 0 8px rgba(239, 68, 68, 0.7);
-    }
-    50% {
-        transform: scale(1.18);
-        box-shadow: 0 0 16px rgba(239, 68, 68, 1);
-    }
 }
 
 
@@ -630,6 +618,45 @@
     font-size: 12px;
     color: var(--text-muted);
     line-height: 1.4;
+}
+
+.appearance-perf-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border-color);
+    margin-bottom: 16px;
+}
+
+.appearance-perf-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.appearance-perf-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.appearance-perf-desc {
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-muted);
+}
+
+.appearance-perf-switch {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    margin: 0;
+    cursor: pointer;
 }
 
 #btn-save-ui-theme:disabled {

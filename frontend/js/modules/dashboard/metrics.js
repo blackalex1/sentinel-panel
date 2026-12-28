@@ -1,5 +1,5 @@
 import { apiFetch } from "../../api.js";
-import { formatBytes } from "../../ui.js";
+import { formatBytes, isPerfLiteEnabled } from "../../ui.js";
 import { t } from "../../i18n.js";
 import { updateChart } from "./charts.js";
 import { SentinelServerMascot } from "./mascot.js";
@@ -10,11 +10,21 @@ let lastNetUp = null;
 let lastNetDown = null;
 let lastStatsTime = null;
 let serverMascotInstance = null;
+let perfModeListenerBound = false;
 
 export function initServerMascot() {
+    if (!perfModeListenerBound && typeof window !== "undefined") {
+        perfModeListenerBound = true;
+        window.addEventListener("sentinel:perf-mode-changed", (e) => {
+            if (serverMascotInstance) {
+                serverMascotInstance.setReducedMotion(Boolean(e?.detail?.enabled));
+            }
+        });
+    }
     const canvas = ui.el("mascot.canvas");
     if (!serverMascotInstance && canvas) {
         serverMascotInstance = new SentinelServerMascot(canvas, ui.el("mascot.wrapper"));
+        serverMascotInstance.setReducedMotion(isPerfLiteEnabled());
         serverMascotInstance.setOnClick(() => {
             loadStats();
         });

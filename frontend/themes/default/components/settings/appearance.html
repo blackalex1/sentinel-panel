@@ -42,6 +42,16 @@
             </button>
         </template>
 
+        <div class="appearance-perf-row">
+            <div class="appearance-perf-copy">
+                <span class="appearance-perf-title" data-i18n="settings_appearance_perf_title">Уменьшить визуальные эффекты (снижение нагрузки на GPU)</span>
+                <span class="appearance-perf-desc" data-i18n="settings_appearance_perf_desc">Отключает размытие backdrop-filter, анимации и постоянную отрисовку маскота. Рекомендуется для слабых устройств и виртуальных машин.</span>
+            </div>
+            <label class="checkbox-container appearance-perf-switch" for="setting-perf-lite">
+                <input id="setting-perf-lite" type="checkbox" data-ui="settings.appearance.perfLiteToggle" data-ui-kind="field" data-ui-control="switch"/>
+            </label>
+        </div>
+
         <div class="appearance-actions-row">
             <span class="appearance-themes-hint" data-i18n="settings_appearance_auto_hint">Чтобы добавить новый дизайн, поместите папку темы в panel/frontend/themes/ и нажмите «Обновить список».</span>
             <button class="btn primary-btn" id="btn-save-ui-theme" data-ui="settings.appearance.saveBtn" type="button" data-ui-kind="action" data-ui-variant="primary" data-ui-size="md">

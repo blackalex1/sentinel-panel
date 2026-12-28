@@ -28,8 +28,7 @@
 
 .status-badge.running .status-dot {
     background-color: var(--accent-green);
-    box-shadow: 0 0 12px var(--accent-green), 0 0 4px var(--accent-green);
-    animation: statusBreathGreen 2s infinite ease-in-out;
+    box-shadow: 0 0 8px var(--accent-green);
 }
 
 .status-badge.stopped {
@@ -39,18 +38,7 @@
 
 .status-badge.stopped .status-dot {
     background-color: var(--accent-rose);
-    box-shadow: 0 0 12px var(--accent-rose), 0 0 4px var(--accent-rose);
-    animation: statusBreathRose 2s infinite ease-in-out;
-}
-
-@keyframes statusBreathGreen {
-    0%, 100% { transform: scale(1); opacity: 1; }
-    50% { transform: scale(1.25); opacity: 0.65; }
-}
-
-@keyframes statusBreathRose {
-    0%, 100% { transform: scale(1); opacity: 1; }
-    50% { transform: scale(1.25); opacity: 0.65; }
+    box-shadow: 0 0 8px var(--accent-rose);
 }
 
 /* Вкладки контента */
@@ -241,12 +229,7 @@
     text-decoration: underline;
 }
 
-/* Эффект пульсации LIVE */
+/* Индикатор LIVE */
 .pulse-dot {
-    animation: livePulse 1.8s infinite ease-in-out;
-}
-
-@keyframes livePulse {
-    0%, 100% { transform: scale(1); opacity: 1; }
-    50% { transform: scale(1.35); opacity: 0.5; }
+    box-shadow: 0 0 6px currentColor;
 }
