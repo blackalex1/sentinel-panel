@@ -133,7 +133,7 @@ async function loadAuthorizedComponents() {
     ui.setText("loading.title", t("loading_components", "Загрузка компонентов..."));
 
     const themeId = (activeThemeMeta && activeThemeMeta.id) ? activeThemeMeta.id : "default";
-    const BUNDLE_STORAGE_KEY = `sentinel_comp_bundle_v75_${themeId}`;
+    const BUNDLE_STORAGE_KEY = `sentinel_comp_bundle_v76_${themeId}`;
     let bundle = null;
 
     // Use sessionStorage cache only for built-in default theme so custom skin HTML edits show immediately on reload

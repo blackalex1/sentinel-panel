@@ -4,11 +4,11 @@
     max-width: 420px;
     padding: 42px 32px;
     border-radius: var(--radius-xl);
-    background: rgba(14, 19, 36, 0.88) !important;
+    background: rgba(14, 19, 36, 0.92) !important;
     border: 1px solid var(--border-highlight) !important;
     box-shadow: 0 30px 80px -15px rgba(0, 0, 0, 0.9), 0 0 40px rgba(139, 92, 246, 0.25);
-    backdrop-filter: var(--blur-modal) !important;
-    -webkit-backdrop-filter: var(--blur-modal) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
 }
 
 .loading-card {
@@ -46,7 +46,6 @@
     font-size: 48px;
     color: var(--primary);
     margin-bottom: 14px;
-    filter: drop-shadow(0 0 20px var(--primary-glow));
 }
 
 .brand h2 {

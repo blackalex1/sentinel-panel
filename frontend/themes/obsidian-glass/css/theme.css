@@ -191,6 +191,10 @@ svg {
   display: flex;
 }
 
+.overlay:not(.active) .spinner {
+  animation: none !important;
+}
+
 .login-card,
 .loading-card {
   width: 100%;
@@ -245,7 +249,6 @@ svg {
 .brand-logo {
   width: 72px;
   height: 72px;
-  filter: drop-shadow(0 4px 14px rgba(124, 58, 237, 0.45));
   transition: transform 250ms ease;
 }
 
@@ -1127,7 +1130,6 @@ input[type="checkbox"]:not([data-ui-control="switch"]) {
   width: 32px;
   height: 32px;
   flex-shrink: 0;
-  filter: drop-shadow(0 0 12px rgba(124, 58, 237, 0.45));
   transition: transform 250ms ease;
 }
 

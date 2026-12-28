@@ -183,7 +183,6 @@
 
 .settings-nav-item.active i {
     color: var(--primary) !important;
-    filter: drop-shadow(0 0 6px var(--primary-glow));
 }
 
 .settings-sections-content {
@@ -437,16 +436,6 @@
         transparent
     );
     background-size: 26px 26px;
-    animation: core-pbar-shimmer-anim 1.2s linear infinite;
-}
-
-@keyframes core-pbar-shimmer-anim {
-    0% {
-        background-position: 0 0;
-    }
-    100% {
-        background-position: 26px 0;
-    }
 }
 
 /* Appearance / UI Themes */

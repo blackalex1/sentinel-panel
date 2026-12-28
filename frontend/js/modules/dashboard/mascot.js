@@ -420,7 +420,7 @@ export class SentinelServerMascot {
                 this.wakeFlash > 0.02
             );
             const isInteracting = this.isHovered || (now - this.lastMouseMoveTime < 2200);
-            const targetInterval = hasEffects ? 33 : (isInteracting ? 45 : 85);
+            const targetInterval = hasEffects ? 33 : (isInteracting ? 45 : 120);
 
             this._frameTimerId = setTimeout(() => {
                 this._frameTimerId = null;

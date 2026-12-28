@@ -3,9 +3,9 @@
     
     /* Цветовая палитра - Deep Space Stealth Cyberpunk v2 */
     --bg-main: #060812;
-    --bg-sidebar: rgba(10, 13, 26, 0.72);
-    --bg-card: rgba(15, 20, 38, 0.55);
-    --bg-card-hover: rgba(22, 29, 54, 0.7);
+    --bg-sidebar: rgba(10, 13, 26, 0.92);
+    --bg-card: rgba(14, 19, 36, 0.88);
+    --bg-card-hover: rgba(20, 27, 50, 0.94);
     --bg-input: rgba(18, 24, 46, 0.65);
     --bg-input-focus: rgba(24, 32, 62, 0.85);
     --bg-glass-overlay: rgba(6, 8, 18, 0.75);

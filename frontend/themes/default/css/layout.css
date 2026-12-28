@@ -58,8 +58,8 @@ input, select, textarea, button {
 /* Стеклокарточка общего назначения (Glass Card) */
 .glass-card {
     background: var(--bg-card);
-    backdrop-filter: var(--blur-glass);
-    -webkit-backdrop-filter: var(--blur-glass);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-card);
@@ -91,8 +91,8 @@ input, select, textarea, button {
     width: 280px;
     background: var(--bg-sidebar);
     border-right: 1px solid var(--border-color);
-    backdrop-filter: var(--blur-modal);
-    -webkit-backdrop-filter: var(--blur-modal);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     display: flex;
     flex-direction: column;
     padding: 35px 22px 28px;
@@ -123,7 +123,6 @@ input, select, textarea, button {
 .sidebar-brand .logo {
     font-size: 28px;
     color: var(--primary);
-    filter: drop-shadow(0 0 14px var(--primary-glow));
     transition: transform var(--transition-elastic);
 }
 
@@ -217,7 +216,6 @@ input, select, textarea, button {
 
 .nav-item.active i, .nav-item.active .nav-icon-svg {
     color: var(--primary);
-    filter: drop-shadow(0 0 10px var(--primary-glow));
     transform: scale(1.08);
 }
 
@@ -242,7 +240,6 @@ input, select, textarea, button {
 .user-info i {
     font-size: 20px;
     color: var(--primary);
-    filter: drop-shadow(0 0 8px var(--primary-glow));
 }
 
 /* Контентная область */
@@ -285,17 +282,21 @@ input, select, textarea, button {
     backdrop-filter: var(--blur-modal);
     -webkit-backdrop-filter: var(--blur-modal);
     z-index: 2000;
-    display: flex;
+    display: none;
     align-items: center;
     justify-content: center;
     opacity: 0;
     pointer-events: none;
-    transition: opacity var(--transition-normal);
 }
 
 .overlay.active {
+    display: flex;
     opacity: 1;
     pointer-events: auto;
+}
+
+.overlay:not(.active) .spinner {
+    animation: none !important;
 }
 
 .modal {

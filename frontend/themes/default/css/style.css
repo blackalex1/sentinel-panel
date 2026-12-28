@@ -1,5 +1,5 @@
-@import 'variables.css';
-@import 'layout.css';
-@import 'components.css';
-@import 'pages/login.css';
+@import 'variables.css?v=fast_load_76';
+@import 'layout.css?v=fast_load_76';
+@import 'components.css?v=fast_load_76';
+@import 'pages/login.css?v=fast_load_76';
 

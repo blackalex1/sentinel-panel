@@ -1985,11 +1985,16 @@ def test_gpu_optimizations_and_perf_lite_invariants():
     login_css = (themes_dir / "default" / "css" / "pages" / "login.css").read_text(encoding="utf-8")
     dashboard_css = (themes_dir / "default" / "css" / "pages" / "dashboard.css").read_text(encoding="utf-8")
     settings_css = (themes_dir / "default" / "css" / "pages" / "settings.css").read_text(encoding="utf-8")
+    logo_svg = (FRONTEND_DIR / "img" / "logo.svg").read_text(encoding="utf-8")
     ui_js = (FRONTEND_DIR / "js" / "ui.js").read_text(encoding="utf-8")
 
     # No multi-pass Canvas shadowBlur (> 0) or 144Hz spin-skipping in mascot
     assert not re.search(r"ctx\.shadowBlur\s*=(?!\s*0\b)", mascot_src)
     assert "setReducedMotion" in mascot_src
+
+    # SVG logo rendered via <img>/<link> must remain static so Chrome does not repaint 30+ FPS across page
+    assert "@keyframes" not in logo_svg
+    assert "<animate" not in logo_svg
 
     # No moving aurora backgrounds under backdrop-filter and no fixed background repaints
     for name, css_text in (("default/layout.css", layout_css), ("obsidian-glass/theme.css", obsidian_css)):
@@ -1997,11 +2002,22 @@ def test_gpu_optimizations_and_perf_lite_invariants():
         assert "background-attachment: fixed" not in css_text, f"Repaint-heavy fixed attachment returned in {name}"
         assert "body.perf-lite" in css_text, f"Missing body.perf-lite override in {name}"
 
+    # Hidden overlays must be display:none so infinite spinner animations cannot run at 180Hz behind opacity:0
+    overlay_block = re.search(r"\.overlay\s*\{([^}]*)\}", layout_css)
+    assert overlay_block and re.search(r"display\s*:\s*none\b", overlay_block.group(1))
+    assert ".overlay:not(.active) .spinner" in layout_css
+    assert ".overlay:not(.active) .spinner" in obsidian_css
+    glass_block = re.search(r"\.glass-card\s*\{([^}]*)\}", layout_css)
+    assert glass_block and re.search(r"backdrop-filter\s*:\s*none\b", glass_block.group(1))
+    sidebar_block = re.search(r"\.sidebar\s*\{([^}]*)\}", layout_css)
+    assert sidebar_block and re.search(r"backdrop-filter\s*:\s*none\b", sidebar_block.group(1))
+
     assert "sentinelTextShimmer" not in login_css
     assert "statusBreathGreen" not in dashboard_css
     assert "statusBreathRose" not in dashboard_css
     assert "livePulse" not in dashboard_css
     assert "pulse-update-badge" not in settings_css
+    assert "core-pbar-shimmer-anim" not in settings_css
     assert "blur(20px) saturate(180%)" not in ui_js
 
     node_bin = shutil.which("node")
