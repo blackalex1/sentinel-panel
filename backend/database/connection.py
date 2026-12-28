@@ -1,6 +1,8 @@
 import logging
 from contextlib import contextmanager
-from sqlalchemy import create_engine, event
+from sqlalchemy import BigInteger, Integer, create_engine, event, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker, scoped_session
 
 from backend.config import settings, DB_PATH
@@ -127,3 +129,132 @@ def db_session():
 def get_db_connection():
     """Обратная совместимость для унаследованного кода"""
     return engine.raw_connection()
+
+
+def _iter_serial_pk_tables(tables: tuple[str, ...] | None = None):
+    """Yields (table_name, pk_col_name) for single-column integer autoincrement PKs."""
+    target_set = set(tables) if tables is not None else None
+    for table in Base.metadata.sorted_tables:
+        if target_set is not None and table.name not in target_set:
+            continue
+        pk_cols = list(table.primary_key.columns)
+        if len(pk_cols) != 1:
+            continue
+        col = pk_cols[0]
+        if isinstance(col.type, (Integer, BigInteger)) and col.autoincrement is not False:
+            yield table.name, col.name
+
+
+def _sync_sequences_on_executor(
+    executor,
+    *,
+    only_advance: bool = True,
+    tables: tuple[str, ...] | None = None,
+) -> list[str]:
+    synced: list[str] = []
+    for table_name, col_name in _iter_serial_pk_tables(tables):
+        seq_name = executor.execute(
+            text("SELECT pg_get_serial_sequence(:table_name, :col_name)"),
+            {"table_name": table_name, "col_name": col_name},
+        ).scalar()
+        if not seq_name:
+            continue
+
+        max_id = executor.execute(
+            text(f'SELECT MAX("{col_name}") FROM "{table_name}"')
+        ).scalar()
+
+        if not only_advance:
+            if max_id is None or int(max_id) < 1:
+                executor.execute(
+                    text("SELECT setval(CAST(:seq AS regclass), 1, false)"),
+                    {"seq": seq_name},
+                )
+            else:
+                executor.execute(
+                    text("SELECT setval(CAST(:seq AS regclass), :val, true)"),
+                    {"seq": seq_name, "val": int(max_id)},
+                )
+            synced.append(table_name)
+            continue
+
+        if max_id is None or int(max_id) < 1:
+            continue
+
+        seq_row = executor.execute(
+            text(f"SELECT last_value, is_called FROM {seq_name}")
+        ).fetchone()
+        if seq_row is None or not seq_row[1] or int(seq_row[0]) < int(max_id):
+            executor.execute(
+                text("SELECT setval(CAST(:seq AS regclass), :val, true)"),
+                {"seq": seq_name, "val": int(max_id)},
+            )
+            synced.append(table_name)
+    return synced
+
+
+def sync_postgres_sequences(
+    bind_or_session=None,
+    *,
+    only_advance: bool = True,
+    tables: tuple[str, ...] | None = None,
+) -> list[str]:
+    """Synchronizes PostgreSQL serial/identity sequences with current MAX(id) values."""
+    if bind_or_session is None:
+        if engine.dialect.name != "postgresql":
+            return []
+        with engine.begin() as conn:
+            return _sync_sequences_on_executor(conn, only_advance=only_advance, tables=tables)
+
+    if isinstance(bind_or_session, Engine):
+        if bind_or_session.dialect.name != "postgresql":
+            return []
+        with bind_or_session.begin() as conn:
+            return _sync_sequences_on_executor(conn, only_advance=only_advance, tables=tables)
+
+    if hasattr(bind_or_session, "get_bind"):
+        bind = bind_or_session.get_bind()
+        if bind is None or bind.dialect.name != "postgresql":
+            return []
+        return _sync_sequences_on_executor(bind_or_session, only_advance=only_advance, tables=tables)
+
+    dialect = getattr(bind_or_session, "dialect", None)
+    if dialect is None or dialect.name != "postgresql":
+        return []
+    return _sync_sequences_on_executor(bind_or_session, only_advance=only_advance, tables=tables)
+
+
+def is_postgres_pk_violation(exc: BaseException, tables: tuple[str, ...] | None = None) -> bool:
+    """Returns True when an IntegrityError represents a PostgreSQL primary-key UniqueViolation."""
+    orig = getattr(exc, "orig", exc)
+    pgcode = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    err_text = str(exc)
+    if pgcode != "23505" and "UniqueViolation" not in type(orig).__name__ and "UniqueViolation" not in err_text:
+        return False
+
+    diag = getattr(orig, "diag", None)
+    constraint_name = getattr(diag, "constraint_name", None) or ""
+    if tables:
+        for tbl in tables:
+            pkey = f"{tbl}_pkey"
+            if constraint_name == pkey or f'"{pkey}"' in err_text or pkey in err_text:
+                return True
+        return False
+
+    return constraint_name.endswith("_pkey") or "_pkey" in err_text
+
+
+def run_with_sequence_retry(fn, *, tables: tuple[str, ...] | None = None):
+    """Executes fn(), synchronizing stale PostgreSQL primary-key sequences and retrying once on collision."""
+    try:
+        return fn()
+    except IntegrityError as exc:
+        if engine.dialect.name == "postgresql" and is_postgres_pk_violation(exc, tables=tables):
+            synced = sync_postgres_sequences(only_advance=True, tables=tables)
+            if synced:
+                logging.warning(
+                    "[DB] Synchronized out-of-sync PostgreSQL sequence(s) for %s after primary-key collision; retrying.",
+                    ", ".join(synced),
+                )
+                return fn()
+        raise

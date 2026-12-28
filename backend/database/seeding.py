@@ -11,7 +11,7 @@ from backend.config import settings, DB_PATH
 from backend.models import (
     Base, User, Inbound, ClientStats, SystemSetting, Outbound, RoutingRule, UserSession
 )
-from backend.database.connection import db_session, normalize_database_url
+from backend.database.connection import db_session, normalize_database_url, sync_postgres_sequences
 from backend.database.crud.auth import hash_password
 
 def init_db(preset_provider=None, on_traffic_repaired=None):
@@ -117,6 +117,11 @@ def init_db(preset_provider=None, on_traffic_repaired=None):
             if "user_sessions" in inspector.get_table_names():
                 conn.execute(text("CREATE INDEX IF NOT EXISTS ix_user_sessions_expires_at ON user_sessions (expires_at)"))
                 conn.commit()
+
+            synced_tables = sync_postgres_sequences(conn, only_advance=True)
+            if synced_tables:
+                conn.commit()
+                logging.info(f"[Migration] Synchronized PostgreSQL ID sequences for: {', '.join(synced_tables)}")
 
     except Exception as e:
         if "postgresql" in admin_url:

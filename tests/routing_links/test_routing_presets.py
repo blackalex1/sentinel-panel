@@ -404,3 +404,103 @@ def test_routing_rules_api_ports_and_quick_sync(client, monkeypatch):
             delete_routing_rule(rid)
         set_setting("block_quic", prev_quic)
         set_setting("block_quic_outbound", prev_quic_ob)
+
+
+def test_sync_quick_security_rules_recovers_from_stale_postgres_sequence(client, monkeypatch):
+    """Saving quick auto-routing settings must recover when routing_rules_id_seq lags behind existing rows."""
+    from types import SimpleNamespace
+    from sqlalchemy.exc import IntegrityError
+    import backend.database.connection as db_conn
+    import backend.routes.system as system_facade
+    from backend.database.crud.routing import delete_routing_rule, get_all_routing_rules
+    from backend.database.crud.settings import get_setting, set_setting
+
+    monkeypatch.setattr(system_facade, "check_auth", lambda r: True)
+
+    initial_rules = list(get_all_routing_rules())
+    prev_ads = get_setting("block_ads", "")
+    prev_ads_ob = get_setting("block_ads_outbound", "")
+    prev_bt = get_setting("block_bittorrent", "")
+
+    # Remove any existing ads rule so saving block_ads=True creates "Реклама и трекеры"
+    for r in initial_rules:
+        if "geosite:category-ads-all" in (r.get("domains") or []) or "реклам" in (r.get("remark") or "").lower():
+            delete_routing_rule(r["id"])
+
+    class UniqueViolation(Exception):
+        sqlstate = "23505"
+        diag = SimpleNamespace(constraint_name="routing_rules_pkey")
+
+    fake_pg = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+    sync_calls = []
+    orig_session_factory = db_conn.session_factory
+    flush_attempts = {"n": 0}
+
+    class _SeqDesyncSession:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, item):
+            return getattr(self._inner, item)
+
+        def flush(self, *args, **kwargs):
+            flush_attempts["n"] += 1
+            if flush_attempts["n"] == 1:
+                raise IntegrityError(
+                    "INSERT INTO routing_rules ...",
+                    {},
+                    UniqueViolation(
+                        '(psycopg.errors.UniqueViolation) duplicate key value violates unique constraint "routing_rules_pkey" DETAIL: Key (id)=(2) already exists.'
+                    ),
+                )
+            return self._inner.flush(*args, **kwargs)
+
+    try:
+        with monkeypatch.context() as mp:
+            mp.setattr(db_conn, "engine", fake_pg)
+            mp.setattr(
+                db_conn,
+                "sync_postgres_sequences",
+                lambda bind_or_session=None, *, only_advance=True, tables=None: sync_calls.append((only_advance, tables)) or ["routing_rules"],
+            )
+            mp.setattr(db_conn, "session_factory", lambda: _SeqDesyncSession(orig_session_factory()))
+
+            res = client.post(
+                "/api/settings/update",
+                json={
+                    "block_ads": True,
+                    "block_ads_outbound": "blocked",
+                    "block_bittorrent": True,
+                },
+            )
+            assert res.status_code == 200
+            body = res.json()
+            assert body["success"] is True, body
+            assert sync_calls == [(True, ("routing_rules",))]
+
+        rules = get_all_routing_rules()
+        ads_rule = next((r for r in rules if "geosite:category-ads-all" in (r.get("domains") or [])), None)
+        assert ads_rule is not None
+        assert ads_rule["enable"] == 1
+        assert ads_rule["outbound_tag"] == "blocked"
+    finally:
+        for r in get_all_routing_rules():
+            delete_routing_rule(r["id"])
+        from backend.database.crud.routing import add_routing_rule
+
+        for r in initial_rules:
+            add_routing_rule(
+                remark=r["remark"],
+                outbound_tag=r["outbound_tag"],
+                inbound_tags=r.get("inbound_tags", []),
+                users=r.get("users", []),
+                domains=r.get("domains", []),
+                ips=r.get("ips", []),
+                protocols=r.get("protocols", []),
+                enable=r.get("enable", 1),
+                sort_order=r.get("sort_order", 0),
+                ports=r.get("ports", []),
+            )
+        set_setting("block_ads", prev_ads)
+        set_setting("block_ads_outbound", prev_ads_ob)
+        set_setting("block_bittorrent", prev_bt)

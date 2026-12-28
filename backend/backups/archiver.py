@@ -2,7 +2,7 @@ import json
 import time
 import logging
 
-from backend.database import db_session
+from backend.database import db_session, sync_postgres_sequences
 from backend.models import User, Inbound, ClientStats, SystemSetting, Outbound, RoutingRule
 
 def create_backup_dump() -> str:
@@ -87,6 +87,7 @@ def create_backup_dump() -> str:
                         "users": rr.users,
                         "domains": rr.domains,
                         "ips": rr.ips,
+                        "ports": rr.ports,
                         "protocols": rr.protocols,
                         "enable": rr.enable,
                         "sort_order": rr.sort_order
@@ -206,6 +207,7 @@ def restore_backup_dump(dump_str: str, lang: str = None, *, preset_provider=None
                         users=rr.get("users"),
                         domains=rr.get("domains"),
                         ips=rr.get("ips"),
+                        ports=rr.get("ports", "[]"),
                         protocols=rr.get("protocols"),
                         enable=rr.get("enable", 1),
                         sort_order=rr.get("sort_order", 0)
@@ -255,6 +257,9 @@ def restore_backup_dump(dump_str: str, lang: str = None, *, preset_provider=None
                     last_seen_up=c.get("last_seen_up", 0),
                     last_seen_down=c.get("last_seen_down", 0)
                 ))
+
+            session.flush()
+            sync_postgres_sequences(session, only_advance=False)
                 
         if on_restored is not None:
             on_restored()

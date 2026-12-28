@@ -47,26 +47,29 @@ def get_client_by_id_or_pwd(inbound_id: int, client_id: str):
         return client_to_dict(c)
 
 def add_client_db(inbound_id: int, email: str, client_uuid_or_pwd: str, total_gb: int = 0, expiry_time: int = 0, limit_ip: int = 0, enable: int = 1, block_reason: str = "", allowed_ips: str = ""):
-    with _db_conn.db_session() as session:
-        # Проверка уникальности email для данного inbound
-        existing = session.query(ClientStats).filter_by(inbound_id=inbound_id, email=email).first()
-        if existing:
-            return False
-            
-        total_bytes = total_gb * 1024 * 1024 * 1024
-        c = ClientStats(
-            inbound_id=inbound_id,
-            email=email,
-            client_uuid_or_pwd=client_uuid_or_pwd,
-            total=total_bytes,
-            expiry_time=expiry_time,
-            limit_ip=limit_ip,
-            allowed_ips=allowed_ips or "",
-            enable=enable,
-            block_reason=block_reason if enable == 0 else ""
-        )
-        session.add(c)
-        return True
+    def _create():
+        with _db_conn.db_session() as session:
+            # Проверка уникальности email для данного inbound
+            existing = session.query(ClientStats).filter_by(inbound_id=inbound_id, email=email).first()
+            if existing:
+                return False
+
+            total_bytes = total_gb * 1024 * 1024 * 1024
+            c = ClientStats(
+                inbound_id=inbound_id,
+                email=email,
+                client_uuid_or_pwd=client_uuid_or_pwd,
+                total=total_bytes,
+                expiry_time=expiry_time,
+                limit_ip=limit_ip,
+                allowed_ips=allowed_ips or "",
+                enable=enable,
+                block_reason=block_reason if enable == 0 else ""
+            )
+            session.add(c)
+            return True
+
+    return _db_conn.run_with_sequence_retry(_create, tables=("client_stats",))
 
 def update_client_db(inbound_id: int, old_email: str = None, new_email: str = None, total_gb: int = 0, expiry_time: int = 0, limit_ip: int = 0, enable: int = 1, block_reason: str = None, email: str = None, client_uuid_or_pwd: str = None, allowed_ips: str = None):
     if old_email is None:

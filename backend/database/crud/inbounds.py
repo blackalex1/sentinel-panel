@@ -35,30 +35,33 @@ def get_inbound_by_id(inbound_id: int):
         return inbound_to_dict(ib)
 
 def add_inbound(remark: str, port: int, protocol: str, settings_dict: dict, stream_settings_dict: dict = None, sniffing_dict: dict = None, total: int = 0, expiry_time: int = 0, core: str = "xray"):
-    with _db_conn.db_session() as session:
-        # Проверка уникальности порта
-        existing = session.query(Inbound).filter_by(port=port).first()
-        if existing:
-            return None
-            
-        settings_json = json.dumps(settings_dict)
-        stream_json = json.dumps(stream_settings_dict or {})
-        sniffing_json = json.dumps(sniffing_dict or {})
-        
-        ib = Inbound(
-            remark=remark,
-            port=port,
-            protocol=protocol,
-            core=core or "xray",
-            settings=settings_json,
-            stream_settings=stream_json,
-            sniffing=sniffing_json,
-            total=total,
-            expiry_time=expiry_time
-        )
-        session.add(ib)
-        session.flush() # Получаем сгенерированный id
-        return ib.id
+    def _create():
+        with _db_conn.db_session() as session:
+            # Проверка уникальности порта
+            existing = session.query(Inbound).filter_by(port=port).first()
+            if existing:
+                return None
+
+            settings_json = json.dumps(settings_dict)
+            stream_json = json.dumps(stream_settings_dict or {})
+            sniffing_json = json.dumps(sniffing_dict or {})
+
+            ib = Inbound(
+                remark=remark,
+                port=port,
+                protocol=protocol,
+                core=core or "xray",
+                settings=settings_json,
+                stream_settings=stream_json,
+                sniffing=sniffing_json,
+                total=total,
+                expiry_time=expiry_time
+            )
+            session.add(ib)
+            session.flush() # Получаем сгенерированный id
+            return ib.id
+
+    return _db_conn.run_with_sequence_retry(_create, tables=("inbounds",))
 
 def update_inbound(inbound_id: int, remark: str, port: int, protocol: str, settings_dict: dict, stream_settings_dict: dict = None, sniffing_dict: dict = None, enable: int = 1, total: int = 0, expiry_time: int = 0, core: str = None):
     with _db_conn.db_session() as session:

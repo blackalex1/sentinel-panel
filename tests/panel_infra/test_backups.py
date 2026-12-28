@@ -98,3 +98,39 @@ def test_encrypted_backup_restore():
         # Restore settings to default to not affect other tests
         set_setting("backup_encrypt", "false")
         set_setting("backup_password", "")
+
+
+def test_restore_backup_dump_syncs_sequences_and_preserves_routing_ports(monkeypatch):
+    """Backup restore must preserve routing_rules.ports and sync PostgreSQL sequences after explicit-ID inserts."""
+    from backend.database import add_routing_rule, get_all_routing_rules
+    import backend.backups.archiver as archiver_mod
+
+    rid = add_routing_rule(
+        remark="Backup QUIC Ports",
+        outbound_tag="blocked",
+        protocols=["udp"],
+        ports=["443", "8443"],
+        enable=1,
+    )
+    assert rid is not None
+
+    dump_str = create_backup_dump()
+    dump_data = json.loads(dump_str)
+    exported_rule = next((r for r in dump_data["routing_rules"] if r["id"] == rid), None)
+    assert exported_rule is not None
+    assert json.loads(exported_rule["ports"]) == ["443", "8443"]
+
+    sync_calls = []
+    monkeypatch.setattr(
+        archiver_mod,
+        "sync_postgres_sequences",
+        lambda session, only_advance=True, tables=None: sync_calls.append((session is not None, only_advance)) or [],
+    )
+
+    success, msg = restore_backup_dump(dump_str)
+    assert success is True, msg
+    assert sync_calls == [(True, False)]
+
+    restored_rule = next((r for r in get_all_routing_rules() if r["id"] == rid), None)
+    assert restored_rule is not None
+    assert restored_rule["ports"] == ["443", "8443"]

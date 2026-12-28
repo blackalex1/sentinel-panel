@@ -29,22 +29,25 @@ def get_outbound_by_id(outbound_id: int):
         return outbound_to_dict(ob)
 
 def add_outbound(remark: str, protocol: str, tag: str, settings_dict: dict, stream_settings_dict: dict = None, enable: int = 1, is_system: int = 0):
-    with _db_conn.db_session() as session:
-        existing = session.query(Outbound).filter_by(tag=tag).first()
-        if existing:
-            return None
-        ob = Outbound(
-            remark=remark,
-            protocol=protocol,
-            tag=tag,
-            settings=json.dumps(settings_dict),
-            stream_settings=json.dumps(stream_settings_dict or {}),
-            enable=enable,
-            is_system=is_system
-        )
-        session.add(ob)
-        session.flush()
-        return ob.id
+    def _create():
+        with _db_conn.db_session() as session:
+            existing = session.query(Outbound).filter_by(tag=tag).first()
+            if existing:
+                return None
+            ob = Outbound(
+                remark=remark,
+                protocol=protocol,
+                tag=tag,
+                settings=json.dumps(settings_dict),
+                stream_settings=json.dumps(stream_settings_dict or {}),
+                enable=enable,
+                is_system=is_system
+            )
+            session.add(ob)
+            session.flush()
+            return ob.id
+
+    return _db_conn.run_with_sequence_retry(_create, tables=("outbounds",))
 
 def update_outbound(outbound_id: int, remark: str, protocol: str, tag: str, settings_dict: dict, stream_settings_dict: dict = None, enable: int = 1):
     with _db_conn.db_session() as session:

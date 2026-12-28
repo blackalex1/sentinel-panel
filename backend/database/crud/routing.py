@@ -30,26 +30,30 @@ def get_routing_rule_by_id(rule_id: int):
         return routing_rule_to_dict(rule)
 
 def add_routing_rule(remark: str, outbound_tag: str, inbound_tags: list = None, users: list = None, domains: list = None, ips: list = None, protocols: list = None, enable: int = 1, sort_order: int = 0, ports: list = None):
-    with _db_conn.db_session() as session:
-        if sort_order == 0:
-            max_order = session.query(RoutingRule.sort_order).order_by(RoutingRule.sort_order.desc()).first()
-            sort_order = (max_order[0] + 1) if max_order else 1
-            
-        rule = RoutingRule(
-            remark=remark,
-            outbound_tag=outbound_tag,
-            inbound_tags=json.dumps(inbound_tags or []),
-            users=json.dumps(users or []),
-            domains=json.dumps(domains or []),
-            ips=json.dumps(ips or []),
-            ports=json.dumps(ports or []),
-            protocols=json.dumps(protocols or []),
-            enable=enable,
-            sort_order=sort_order
-        )
-        session.add(rule)
-        session.flush()
-        return rule.id
+    def _create():
+        with _db_conn.db_session() as session:
+            effective_order = sort_order
+            if effective_order == 0:
+                max_order = session.query(RoutingRule.sort_order).order_by(RoutingRule.sort_order.desc()).first()
+                effective_order = (max_order[0] + 1) if (max_order and max_order[0] is not None) else 1
+
+            rule = RoutingRule(
+                remark=remark,
+                outbound_tag=outbound_tag,
+                inbound_tags=json.dumps(inbound_tags or []),
+                users=json.dumps(users or []),
+                domains=json.dumps(domains or []),
+                ips=json.dumps(ips or []),
+                ports=json.dumps(ports or []),
+                protocols=json.dumps(protocols or []),
+                enable=enable,
+                sort_order=effective_order
+            )
+            session.add(rule)
+            session.flush()
+            return rule.id
+
+    return _db_conn.run_with_sequence_retry(_create, tables=("routing_rules",))
 
 def update_routing_rule(rule_id: int, remark: str, outbound_tag: str, inbound_tags: list = None, users: list = None, domains: list = None, ips: list = None, protocols: list = None, enable: int = 1, sort_order: int = None, ports: list = None):
     with _db_conn.db_session() as session:

@@ -5,6 +5,8 @@ from backend.database.connection import (
     session_factory,
     Session,
     db_session,
+    sync_postgres_sequences,
+    run_with_sequence_retry,
 )
 from backend.database.seeding import init_db
 
@@ -87,6 +89,8 @@ __all__ = [
     "session_factory",
     "Session",
     "db_session",
+    "sync_postgres_sequences",
+    "run_with_sequence_retry",
     "init_db",
     "hash_password",
     "verify_password",
