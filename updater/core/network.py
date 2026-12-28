@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+import queue
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Dict, Optional
@@ -69,6 +72,7 @@ class NetworkManager:
         self.use_rotator: bool = True if not (no_proxy or proxy_arg) else False
         self.use_env_proxy: bool = False
         self.rotator_proc: Optional[subprocess.Popen] = None
+        self._rotator_work_dir: Optional[str] = None
         self.active_proxy_url: Optional[str] = None
 
         import atexit
@@ -322,10 +326,12 @@ class NetworkManager:
             log_info(ut("net_rotator_searching"))
 
         self.cleanup()
+        self._rotator_work_dir = tempfile.mkdtemp(prefix="sentinel_rotator_")
 
         cmd = [
             cli_bin, "rotator",
             "--bin-dir", bin_dir,
+            "--work-dir", self._rotator_work_dir,
             "--cache-file", cache_file,
             "--port", "10818",
             "--target-host", "cp.cloudflare.com",
@@ -347,21 +353,56 @@ class NetworkManager:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
                 **extra_kwargs,
             )
         except Exception as e:
             log_warn(ut("net_rotator_spawn_err", error=e))
+            self.cleanup()
             return None
 
         import json
-        start_time = time.time()
-        timeout = 75.0
+        line_q: "queue.Queue[Optional[str]]" = queue.Queue()
+        proc = self.rotator_proc
 
-        while time.time() - start_time < timeout:
-            line = self.rotator_proc.stdout.readline() if self.rotator_proc.stdout else ""
-            if line:
-                line_str = line.strip()
+        def _read_lines() -> None:
+            try:
+                if proc and proc.stdout:
+                    for raw_line in iter(proc.stdout.readline, ""):
+                        line_q.put(raw_line)
+            except Exception:
+                pass
+            finally:
+                line_q.put(None)
+
+        threading.Thread(target=_read_lines, daemon=True).start()
+
+        deadline = time.monotonic() + 60.0
+        eof_seen = False
+
+        while time.monotonic() < deadline:
+            remaining = max(0.05, min(0.25, deadline - time.monotonic()))
+            try:
+                line = line_q.get(timeout=remaining)
+            except queue.Empty:
+                if self.rotator_proc and self.rotator_proc.poll() is not None and eof_seen:
+                    log_warn(ut("net_rotator_exited_early"))
+                    self.cleanup()
+                    return None
+                continue
+
+            if line is None:
+                eof_seen = True
+                if self.rotator_proc and self.rotator_proc.poll() is not None:
+                    log_warn(ut("net_rotator_exited_early"))
+                    self.cleanup()
+                    return None
+                continue
+
+            line_str = line.strip()
+            if line_str:
                 try:
                     parsed = json.loads(line_str) if line_str.startswith("{") else None
                 except Exception:
@@ -371,25 +412,20 @@ class NetworkManager:
                     log_success(f"{ut('net_rotator_ready')} {BOLD}{self.active_proxy_url}{RESET}!")
 
                     def _drain_rotator():
-                        try:
-                            if self.rotator_proc and self.rotator_proc.stdout:
-                                for _ in iter(self.rotator_proc.stdout.readline, ""):
-                                    pass
-                        except Exception:
-                            pass
+                        while True:
+                            try:
+                                if line_q.get(timeout=1.0) is None:
+                                    break
+                            except queue.Empty:
+                                if not self.rotator_proc or self.rotator_proc.poll() is not None:
+                                    break
 
                     threading.Thread(target=_drain_rotator, daemon=True).start()
                     return self.active_proxy_url
                 if isinstance(parsed, dict) and parsed.get("error"):
                     log_warn(f"Go rotator error: {parsed.get('error')}")
-                elif line_str:
+                else:
                     print(f"    {DARK_GRAY}{line_str}{RESET}", flush=True)
-            elif self.rotator_proc.poll() is not None:
-                log_warn(ut("net_rotator_exited_early"))
-                self.cleanup()
-                return None
-
-            time.sleep(0.05)
 
         log_warn(ut("net_rotator_timeout"))
         self.cleanup()
@@ -424,3 +460,7 @@ class NetworkManager:
                     proc.wait(timeout=1.0)
                 except Exception:
                     pass
+        work_dir = getattr(self, "_rotator_work_dir", None)
+        if work_dir:
+            self._rotator_work_dir = None
+            shutil.rmtree(work_dir, ignore_errors=True)

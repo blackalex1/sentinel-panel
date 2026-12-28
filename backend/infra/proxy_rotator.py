@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import sys
+import tempfile
 from typing import Optional, Tuple
 
 _current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -19,7 +20,12 @@ class SocksProxyRotator:
 
     def __init__(self):
         self._bin_dir = os.path.join(_panel_root, "bin")
+        self._work_dir = os.path.join(tempfile.gettempdir(), "sentinel-panel-rotator")
         self._cache_file = os.path.join(_panel_root, "config", "cached_vpn_nodes.json")
+
+    def _ensure_work_dir(self) -> str:
+        os.makedirs(self._work_dir, exist_ok=True)
+        return self._work_dir
 
     def _get_exclude_proxy_uri(self) -> str:
         for env_key in ("GITHUB_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
@@ -44,11 +50,13 @@ class SocksProxyRotator:
     async def get_working_proxy(self, target_host: str = "objects.githubusercontent.com") -> Optional[str]:
         loop = asyncio.get_running_loop()
         excl = self._get_exclude_proxy_uri()
+        work_dir = self._ensure_work_dir()
         res = await loop.run_in_executor(
             None,
             lambda: sentinel_core_bridge.rotator_start(
                 self._bin_dir,
                 cache_file=self._cache_file,
+                work_dir=work_dir,
                 target_host=target_host,
                 exclude_proxy_uri=excl,
             ),
@@ -65,12 +73,14 @@ class SocksProxyRotator:
     ) -> bool:
         loop = asyncio.get_running_loop()
         excl = self._get_exclude_proxy_uri()
+        work_dir = self._ensure_work_dir()
         res = await loop.run_in_executor(
             None,
             lambda: sentinel_core_bridge.rotator_start_node(
                 node_uri,
                 self._bin_dir,
                 cache_file=self._cache_file,
+                work_dir=work_dir,
                 port=port,
                 target_host=target_host,
                 exclude_proxy_uri=excl,

@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -320,3 +322,70 @@ def test_stage5_geoip_icmp_geo_and_unified_updater(monkeypatch):
     assert "sentinel-core" in cli_bin
     assert callable(updater_bridge.parse_proxy_uri)
     assert callable(inspect_geo_files)
+
+
+def test_network_manager_uses_isolated_work_dir_and_cleans_up(tmp_path, monkeypatch):
+    """Ensure updater and backend rotators pass isolated --work-dir distinct from bin/."""
+    from backend.infra.proxy_rotator import SocksProxyRotator as BackendRotator
+    from updater.core.network import NetworkManager
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    exe_name = "sentinel-core.exe" if os.name == "nt" else "sentinel-core"
+    (bin_dir / exe_name).write_text("stub", encoding="utf-8")
+    (bin_dir / ("sing-box.exe" if os.name == "nt" else "sing-box")).write_text("stub", encoding="utf-8")
+    lib_name = "libsentinel-core.dll" if os.name == "nt" else ("libsentinel-core.dylib" if sys.platform == "darwin" else "libsentinel-core.so")
+    (bin_dir / lib_name).write_text("stub", encoding="utf-8")
+
+    captured_cmds = []
+
+    class FakeProc:
+        def __init__(self):
+            self.pid = 424242
+            self._lines = iter([
+                "[rotator] Fetching Tier 1 proxy lists...\n",
+                '{"success": true, "proxyUrl": "socks5://127.0.0.1:10818"}\n',
+                "",
+            ])
+            self.stdout = self
+
+        def readline(self):
+            return next(self._lines, "")
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            return None
+
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_popen(cmd, **kwargs):
+        captured_cmds.append(cmd)
+        return FakeProc()
+
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+
+    nm = NetworkManager(str(tmp_path), auto_mode=False)
+    proxy_url = nm.setup_network()
+    assert proxy_url == "socks5://127.0.0.1:10818"
+    assert len(captured_cmds) == 1
+    cmd = captured_cmds[0]
+    assert "--work-dir" in cmd
+    work_dir_arg = cmd[cmd.index("--work-dir") + 1]
+    assert os.path.isdir(work_dir_arg)
+    assert os.path.abspath(work_dir_arg) != os.path.abspath(str(bin_dir))
+
+    nm.cleanup()
+    assert not os.path.exists(work_dir_arg)
+
+    seen_backend_kwargs = {}
+    monkeypatch.setattr(
+        "backend.sentinel_core_bridge.rotator_start",
+        lambda bdir, **kw: seen_backend_kwargs.update({"bin_dir": bdir, **kw}) or {"success": True, "running": True, "proxyUrl": "socks5://127.0.0.1:10818"},
+    )
+    rot = BackendRotator()
+    assert asyncio.run(rot.get_working_proxy()) == "socks5://127.0.0.1:10818"
+    assert seen_backend_kwargs["work_dir"]
+    assert os.path.abspath(seen_backend_kwargs["work_dir"]) != os.path.abspath(seen_backend_kwargs["bin_dir"])
