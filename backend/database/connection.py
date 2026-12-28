@@ -1,4 +1,6 @@
 import logging
+import os
+import time
 from contextlib import contextmanager
 from sqlalchemy import BigInteger, Integer, create_engine, event, text
 from sqlalchemy.engine import Engine
@@ -51,6 +53,56 @@ if not database_url:
 else:
     database_url = normalize_database_url(database_url)
 
+def is_postgres_required() -> bool:
+    """Return True when PostgreSQL failure must fail closed rather than falling back to SQLite."""
+    allow_fallback = os.getenv("SENTINEL_ALLOW_SQLITE_FALLBACK", "").strip().lower() in ("1", "true", "yes")
+    if allow_fallback:
+        return False
+    return os.getenv("SENTINEL_REQUIRE_POSTGRES", "").strip().lower() in ("1", "true", "yes")
+
+
+def connect_postgres_with_retry(
+    url: str,
+    *,
+    connect_args: dict | None = None,
+    pool_args: dict | None = None,
+    max_attempts: int = 20,
+    retry_delay: float = 1.0,
+):
+    """Create a PostgreSQL engine with bounded retries; raise if required and unreachable."""
+    cargs = dict(connect_args if connect_args is not None else {"connect_timeout": 5})
+    pargs = dict(pool_args or {})
+    last_err = None
+    for _ in range(max_attempts):
+        temp_engine = None
+        try:
+            temp_engine = create_engine(url, connect_args=cargs, **pargs)
+            with temp_engine.connect():
+                return temp_engine
+        except Exception as e:
+            last_err = e
+            if temp_engine is not None:
+                try:
+                    temp_engine.dispose()
+                except Exception:
+                    pass
+            time.sleep(retry_delay)
+
+    if is_postgres_required():
+        logging.critical(
+            "PostgreSQL is unreachable after %d attempts with SENTINEL_REQUIRE_POSTGRES enabled; "
+            "refusing silent SQLite fallback to protect auth and panel data: %s",
+            max_attempts,
+            last_err,
+        )
+        raise RuntimeError(
+            f"PostgreSQL server not available after {max_attempts} attempts "
+            f"(SQLite fallback disabled): {last_err}"
+        )
+    logging.warning(f"PostgreSQL server not available after retries ({last_err}).")
+    return None
+
+
 # Добавляем параметры подключения для SQLite
 connect_args = {}
 pool_args = {}
@@ -61,7 +113,6 @@ if database_url.startswith("sqlite"):
     }
     engine = create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
 elif database_url.startswith("postgresql"):
-    import time
     connect_args = {
         "connect_timeout": 5,
         "application_name": "sentinel-panel",
@@ -73,20 +124,15 @@ elif database_url.startswith("postgresql"):
         "pool_recycle": 1800,
         "pool_pre_ping": True,
     }
-    engine = None
-    last_err = None
-    for attempt in range(12):
-        try:
-            temp_engine = create_engine(database_url, connect_args=connect_args, **pool_args)
-            with temp_engine.connect() as conn:
-                engine = temp_engine
-                break
-        except Exception as e:
-            last_err = e
-            time.sleep(1)
-            
+    engine = connect_postgres_with_retry(
+        database_url,
+        connect_args=connect_args,
+        pool_args=pool_args,
+        max_attempts=20,
+        retry_delay=1.0,
+    )
     if engine is None:
-        logging.warning(f"PostgreSQL server not available after retries ({last_err}). Falling back to local SQLite database.")
+        logging.warning("Falling back to local SQLite database.")
         database_url = f"sqlite:///{DB_PATH}"
         connect_args = {"check_same_thread": False, "timeout": 15.0}
         engine = create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)

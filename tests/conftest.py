@@ -3,7 +3,7 @@ import sys
 import time
 import tempfile
 import urllib.parse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
@@ -18,6 +18,9 @@ import backend.config
 backend.config.DB_PATH = temp_path / f"test_panel_{worker_id}.db"
 backend.config.XRAY_CONFIG_PATH = temp_path / f"config_{worker_id}.json"
 backend.config.XRAY_LOG_PATH = temp_path / f"xray_{worker_id}.log"
+backend.config.SINGBOX_CONFIG_PATH = temp_path / f"singbox_{worker_id}.json"
+backend.config.SINGBOX_LOG_PATH = temp_path / f"singbox_{worker_id}.log"
+backend.config.HYSTERIA_LOG_PATH = temp_path / f"hysteria_{worker_id}.log"
 backend.config.ENV_FILE = temp_path / f".env_{worker_id}"
 backend.config.settings.DATABASE_URL = f"sqlite:///{backend.config.DB_PATH}"
 
@@ -137,18 +140,19 @@ class CrossProcessCoreLock:
         self.f = None
 
     def acquire(self):
-        self.f = open(self.lock_path, "a+")
+        self.f = open(self.lock_path, "a+b")
         if sys.platform == "win32":
             import msvcrt
             start = time.time()
             while True:
                 try:
+                    self.f.seek(0)
                     msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
                     break
                 except (OSError, IOError, PermissionError):
-                    time.sleep(0.1)
+                    time.sleep(0.05)
                     if time.time() - start > 120:
-                        break
+                        raise TimeoutError("Timed out acquiring CrossProcessCoreLock")
         else:
             import fcntl
             fcntl.flock(self.f.fileno(), fcntl.LOCK_EX)
@@ -158,6 +162,7 @@ class CrossProcessCoreLock:
             try:
                 if sys.platform == "win32":
                     import msvcrt
+                    self.f.seek(0)
                     msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
                 else:
                     import fcntl
@@ -170,23 +175,64 @@ class CrossProcessCoreLock:
                 pass
             self.f = None
 
+
+def _is_core_ops_test(request) -> bool:
+    for marker in request.node.iter_markers("xdist_group"):
+        name = marker.args[0] if marker.args else marker.kwargs.get("name", "default")
+        if name == "core_ops":
+            return True
+    return False
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    """
+    Ensure pytest-xdist `--dist=loadgroup` honors `xdist_group` marks on pytest 9+.
+
+    pytest 9 computes `item.nodeid` from `item._id` (`NodeId`) rather than `_nodeid`,
+    so pytest-xdist 3.8's `WorkerInteractor` (`item._nodeid = ...`) leaves `item.nodeid`
+    unchanged and `LoadGroupScheduling` scatters `core_ops` tests across workers.
+    """
+    if not getattr(config.option, "loadgroup", False):
+        return
+    try:
+        from _pytest.nodes import coerce_node_id
+    except ImportError:
+        return
+    for item in items:
+        if not hasattr(item, "_id"):
+            continue
+        gnames = sorted(
+            {
+                str(mark.args[0] if mark.args else mark.kwargs.get("name", "default"))
+                for mark in item.iter_markers("xdist_group")
+            }
+        )
+        if not gnames:
+            continue
+        suffix = f"@{'_'.join(gnames)}"
+        if not item.nodeid.endswith(suffix):
+            item._id = coerce_node_id(f"{item.nodeid}{suffix}")
+
+
 @pytest.fixture(scope="function", autouse=True)
 def cleanup_real_core_processes(request):
     """
-    Autouse fixture: cleanly stop any VPN core processes after every test.
+    Autouse fixture: serialize real proxy core tests and clean up processes afterwards.
 
-    CrossProcessCoreLock is intentionally NOT used here.
-    Each xdist worker has its own isolated SQLite DB (test_panel_{worker_id}.db)
-    and all subprocess.Popen calls are mocked in CI — no real cross-process
-    port conflicts occur, so a global file mutex would only serialize all workers
-    and cause timeouts.
+    With `--dist=loadgroup` in pytest.ini, all tests marked `xdist_group("core_ops")`
+    execute sequentially inside a single worker. `CrossProcessCoreLock` acts as an OS-level
+    fallback mutex for `core_ops` tests if xdist is invoked with another `--dist` mode
+    (while non-core tests never take the lock and remain fully parallel).
     """
+    is_core = _is_core_ops_test(request)
+    lock = CrossProcessCoreLock() if is_core else None
+    if lock is not None:
+        lock.acquire()
     try:
         yield
     finally:
-        # Only clean up real cores if this test actually belonged to core_ops group
-        marker = request.node.get_closest_marker("xdist_group")
-        if marker and marker.args and marker.args[0] == "core_ops":
+        if is_core:
             import logging as _logging
             _logging.disable(_logging.CRITICAL)
             try:
@@ -205,6 +251,8 @@ def cleanup_real_core_processes(request):
             except Exception:
                 pass
             _logging.disable(_logging.NOTSET)
+        if lock is not None:
+            lock.release()
 
 # 2.5 Mock Host Client
 import backend.infra.host_client
@@ -293,17 +341,98 @@ def reset_port_allocator():
 @pytest.fixture(scope="session", autouse=True)
 def mock_restart_services_background():
     """
-    Globally replace restart_services_background with a no-op for all tests.
+    Globally neutralize restart_services_background and _do_restart across all workers.
 
-    Without this, every routing/inbound mutation endpoint would spawn a
-    daemon timer thread that tries to restart Xray/Sing-box/Hysteria binaries
-    which don't exist in the test environment. The no-op keeps tests fast,
-    isolated, and free from background thread noise.
+    Modules that use `from backend.infra.service_restart import restart_services_background`
+    at import time bind the original function before session fixtures execute; patching both
+    _do_restart and already-imported route bindings prevents daemon timer threads from firing
+    StopCore/taskkill across xdist workers.
     """
     import unittest.mock as mock
     import backend.infra.service_restart as _restart_mod
-    with mock.patch.object(_restart_mod, "restart_services_background", return_value=None):
+
+    bound_callers = (
+        "backend.routes.inbounds.crud",
+        "backend.routes.routing.rules",
+        "backend.routes.clients.crud",
+        "backend.routes.routing.outbounds",
+        "backend.routes.security.bans",
+        "backend.routes.security.management",
+        "backend.scheduler_jobs.limits",
+    )
+    with ExitStack() as stack:
+        stack.enter_context(mock.patch.object(_restart_mod, "restart_services_background", return_value=None))
+        stack.enter_context(mock.patch.object(_restart_mod, "_do_restart", return_value=None))
+        for mod_name in bound_callers:
+            mod = sys.modules.get(mod_name)
+            if mod is not None and hasattr(mod, "restart_services_background"):
+                stack.enter_context(mock.patch.object(mod, "restart_services_background", return_value=None))
         yield
+        if _restart_mod._pending_timer is not None:
+            _restart_mod._pending_timer.cancel()
+            _restart_mod._pending_timer = None
+
+
+@pytest.fixture(scope="function", autouse=True)
+def isolate_non_core_tests_from_daemons(request, monkeypatch):
+    """
+    Prevent non-core_ops tests from spawning or killing real OS proxy core daemons.
+
+    API routes (e.g. /api/settings/update, /api/inbounds/*, /api/system/backup/upload)
+    synchronously call restart_xray/singbox/hysteria -> StopCore(), which issues
+    OS-wide process kills (taskkill / pkill) when no child is tracked. Stubbing
+    lifecycle calls for tests outside xdist_group("core_ops") keeps parallel xdist
+    workers completely isolated from core_ops binary tests.
+    """
+    if _is_core_ops_test(request):
+        return
+
+    noop_true = lambda *args, **kwargs: True
+    core_lifecycle_targets = (
+        ("backend.main", ("start_xray", "stop_xray", "start_singbox", "stop_singbox", "start_hysteria", "stop_hysteria")),
+        ("backend.cores.xray", ("start_xray", "stop_xray", "restart_xray")),
+        ("backend.cores.xray.service", ("start_xray", "stop_xray", "restart_xray")),
+        ("backend.cores.singbox", ("start_singbox", "stop_singbox", "restart_singbox")),
+        ("backend.cores.singbox.service", ("start_singbox", "stop_singbox", "restart_singbox")),
+        ("backend.cores.hysteria", ("start_hysteria", "stop_hysteria", "restart_hysteria")),
+        ("backend.cores.hysteria.service", ("start_hysteria", "stop_hysteria", "restart_hysteria")),
+        ("backend.infra.runtime", ("start_xray", "stop_xray", "restart_xray", "start_singbox", "stop_singbox", "restart_singbox", "start_hysteria", "stop_hysteria", "restart_hysteria")),
+        ("backend.infra.service_restart", ("restart_xray", "restart_singbox", "restart_hysteria")),
+        ("backend.routes.inbounds.crud", ("restart_xray", "restart_singbox", "restart_hysteria")),
+        ("backend.routes.clients.crud", ("restart_xray", "restart_hysteria")),
+        ("backend.routes.nodes.reporting", ("restart_xray", "restart_singbox", "restart_hysteria")),
+        ("backend.routes.routing.outbounds", ("restart_xray", "restart_singbox", "restart_hysteria")),
+        ("backend.routes.security.management", ("restart_xray", "restart_singbox", "restart_hysteria")),
+        ("backend.routes.system.settings_routes.backups", ("restart_xray", "restart_singbox", "restart_hysteria")),
+        ("backend.routes.system.warp", ("restart_xray", "restart_singbox")),
+        ("backend.routes.xray.config", ("restart_xray",)),
+        ("backend.routes.xray.control", ("start_xray", "stop_xray", "restart_xray", "restart_hysteria")),
+        ("backend.routes.xray.geo", ("restart_xray",)),
+        ("backend.routes.xray.version", ("start_xray", "stop_xray")),
+        ("backend.routes.singbox", ("start_singbox", "stop_singbox", "restart_singbox")),
+        ("backend.routes.singbox.config", ("restart_singbox",)),
+        ("backend.routes.singbox.control", ("start_singbox", "stop_singbox", "restart_singbox")),
+        ("backend.routes.singbox.version", ("start_singbox", "stop_singbox")),
+        ("backend.routes.hysteria", ("start_hysteria", "stop_hysteria", "restart_hysteria")),
+        ("backend.routes.hysteria.config", ("restart_hysteria",)),
+        ("backend.routes.hysteria.control", ("start_hysteria", "stop_hysteria", "restart_hysteria")),
+        ("backend.routes.hysteria.version", ("start_hysteria", "stop_hysteria")),
+        ("backend.scheduler_jobs", ("restart_xray", "restart_singbox", "restart_hysteria")),
+    )
+    import importlib
+
+    for mod_name, fn_names in core_lifecycle_targets:
+        mod = sys.modules.get(mod_name)
+        if mod is None and (mod_name == "backend.main" or mod_name.startswith("backend.cores.")):
+            try:
+                mod = importlib.import_module(mod_name)
+            except Exception:
+                mod = None
+        if mod is None:
+            continue
+        for fn_name in fn_names:
+            if hasattr(mod, fn_name):
+                monkeypatch.setattr(mod, fn_name, noop_true)
 
 
 @pytest.fixture(scope="function", autouse=True)
@@ -368,11 +497,23 @@ def isolated_db(tmp_path, monkeypatch):
     set_setting("telegram_bot_token", "123456:ABC-DEF1234ghIkl-zyx")
     set_setting("telegram_admin_ids",  "55555,66666")
 
-    yield
-
-    # Prevent stale TTL values from leaking into the next test.
-    invalidate_settings_cache()
-    new_scoped.remove()
-    new_engine.dispose()
+    settings_keys = (
+        "PANEL_SECRET_PATH",
+        "PANEL_PORT",
+        "API_TOKEN",
+        "ADMIN_USERNAME",
+        "ADMIN_PASSWORD",
+        "LOGIN_FAIL_DELAY",
+    )
+    settings_snapshot = {k: getattr(backend.config.settings, k) for k in settings_keys}
+    try:
+        yield
+    finally:
+        for k, v in settings_snapshot.items():
+            setattr(backend.config.settings, k, v)
+        # Prevent stale TTL values from leaking into the next test.
+        invalidate_settings_cache()
+        new_scoped.remove()
+        new_engine.dispose()
 
 

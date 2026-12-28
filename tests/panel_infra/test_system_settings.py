@@ -136,10 +136,12 @@ def test_ssl_generation_api(client, monkeypatch):
 def test_settings_saving(client, monkeypatch):
     """Test saving system settings options."""
     import backend.routes.system
+    import backend.config
     monkeypatch.setattr(backend.routes.system, "check_auth", lambda r: True)
-    
+
     orig_decoy = get_setting("decoy_type", "none")
-    
+    orig_path = backend.config.settings.PANEL_SECRET_PATH
+
     try:
         payload = {
             "secret_path": "testsecret",
@@ -148,9 +150,10 @@ def test_settings_saving(client, monkeypatch):
         response = client.post("/api/settings/update", json=payload)
         assert response.status_code == 200
         assert response.json()["success"] is True
-        
+
         assert get_setting("decoy_type") == "none"
     finally:
+        backend.config.settings.PANEL_SECRET_PATH = orig_path
         set_setting("decoy_type", orig_decoy)
 
 

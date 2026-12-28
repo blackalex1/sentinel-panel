@@ -2,6 +2,8 @@ import json
 import pytest
 from backend.cores.singbox.service import get_singbox_client_traffic_stats
 
+pytestmark = pytest.mark.xdist_group("core_ops")
+
 def test_singbox_traffic_stats_parsing(monkeypatch):
     """Test parsing Sing-box traffic stats via sentinel_core_bridge get_unified_traffic."""
     mock_traffic_data = {

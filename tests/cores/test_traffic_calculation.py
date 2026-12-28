@@ -1,6 +1,8 @@
 import pytest
 from unittest.mock import patch
 
+pytestmark = pytest.mark.xdist_group("core_ops")
+
 from backend.database import db_session, Inbound, ClientStats
 from backend.cores.singbox.service import query_singbox_traffic, stop_singbox
 from backend.cores.xray.service import query_traffic_stats, stop_xray

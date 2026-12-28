@@ -78,6 +78,43 @@ class DockerManager:
         except Exception as e:
             log_warn(ut("docker_builder_prune_warn", error=e))
 
+    def _ensure_db_service_running(self, compose_cmd: List[str]) -> None:
+        """Verify PostgreSQL container (`sentinel-db`) is running and ready after Compose swap."""
+        try:
+            inspect_res = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Running}}", "sentinel-db"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except Exception:
+            return
+
+        if inspect_res.returncode != 0:
+            return
+
+        if inspect_res.stdout.strip().lower() != "true":
+            log_warn(ut("docker_db_starting"))
+            try:
+                run_command(compose_cmd + ["up", "-d", "db"], cwd=self.project_dir, check=True)
+            except Exception:
+                run_command(["docker", "start", "sentinel-db"], cwd=self.project_dir, check=True)
+
+        # Wait briefly for PostgreSQL acceptance so sentinel-panel never boots before DB is ready
+        for _ in range(30):
+            try:
+                ready = subprocess.run(
+                    ["docker", "exec", "sentinel-db", "pg_isready", "-U", "postgres"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                )
+                if ready.returncode == 0:
+                    return
+            except Exception:
+                pass
+            time.sleep(1)
+
     def rebuild_and_restart(self) -> bool:
         """Rebuilds Docker image in background and performs zero/minimal-downtime swap."""
         if not shutil.which("docker"):
@@ -145,6 +182,7 @@ class DockerManager:
         log_info(ut("docker_switching"))
         try:
             run_command(compose_cmd + ["up", "-d", "--remove-orphans"], cwd=self.project_dir, check=True)
+            self._ensure_db_service_running(compose_cmd)
             log_success(ut("docker_started_ok"))
             self.cleanup_build_artifacts()
             return True
@@ -153,6 +191,7 @@ class DockerManager:
             try:
                 self.cleanup_conflicting_processes()
                 run_command(compose_cmd + ["up", "-d", "--force-recreate", "--remove-orphans"], cwd=self.project_dir, check=True)
+                self._ensure_db_service_running(compose_cmd)
                 log_success(ut("docker_started_recovered"))
                 self.cleanup_build_artifacts()
                 return True

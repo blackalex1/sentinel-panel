@@ -27,6 +27,28 @@ cleanup_updater_processes() {
 }
 trap cleanup_updater_processes EXIT INT TERM HUP
 
+# 1.5. Prevent concurrent panel updates (lock FD stays open across bootstrap exec / os.execv)
+LOCK_FD="${_SENTINEL_UPDATE_LOCK_FD:-9}"
+if [ -n "${_SENTINEL_UPDATE_LOCKED:-}" ] && [ -e "/proc/$$/fd/$LOCK_FD" ]; then
+    export _SENTINEL_UPDATE_LOCKED=1
+    export _SENTINEL_UPDATE_LOCK_FD="$LOCK_FD"
+elif command -v flock &>/dev/null; then
+    LOCK_DIR="/var/run/sentinel"
+    if [ ! -d "$LOCK_DIR" ] || [ ! -w "$LOCK_DIR" ]; then
+        LOCK_DIR="/tmp"
+    fi
+    LOCK_FILE="${SENTINEL_UPDATE_LOCK_PATH:-$LOCK_DIR/panel_update.lock}"
+    exec 9>>"$LOCK_FILE"
+    chmod 644 "$LOCK_FILE" 2>/dev/null || true
+    if ! flock -n 9; then
+        echo -e "\033[1;33m[!]\033[0m Обновление Sentinel Panel уже выполняется другим процессом. Пропуск дублирующего запуска."
+        exit 0
+    fi
+    printf '%s\n' "$$" > "$LOCK_FILE" 2>/dev/null || true
+    export _SENTINEL_UPDATE_LOCKED=1
+    export _SENTINEL_UPDATE_LOCK_FD=9
+fi
+
 # 2. Configure Git safe directory, ignore Docker chmod noise, and disable prompts
 git config --global --add safe.directory "$SCRIPT_DIR" 2>/dev/null || true
 git config --global --add safe.directory "*" 2>/dev/null || true

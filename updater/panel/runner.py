@@ -32,6 +32,7 @@ from ..core.git import GitManager
 from ..core.network import NetworkManager
 from ..core.sentinel_core import SentinelCoreManager, resolve_panel_core_channel
 from .docker import DockerManager
+from .lock import PanelUpdateLock
 from .service import ServiceManager
 
 
@@ -65,6 +66,17 @@ class PanelRunner:
         check_root()
         os.chdir(self.project_dir)
 
+        update_lock = PanelUpdateLock()
+        if not update_lock.acquire(inherit_env=True):
+            log_warn(ut("panel_update_already_running"))
+            return 0
+
+        try:
+            return self._run_locked(update_lock)
+        finally:
+            update_lock.release()
+
+    def _run_locked(self, update_lock: PanelUpdateLock) -> int:
         log_banner(ut("panel_banner_title"), ut("runner_banner_sub"))
 
         # Display current git revision info
@@ -210,6 +222,7 @@ class PanelRunner:
 
             # Explicitly shut down VPN/Sing-box rotator tunnel and free ports before long-running log stream
             network_mgr.cleanup()
+            update_lock.release()
 
             if sys.stdin.isatty() and not self.auto_mode and not self.skip_docker:
                 print(f"  {CYAN}📡 {ut('logs_connecting')} ({BOLD}docker compose logs -f{RESET}{CYAN})...{RESET}")

@@ -549,3 +549,126 @@ def test_updater_sentinel_core_semver_sorting_and_beta_selection(monkeypatch, tm
 
     monkeypatch.setattr(mgr, "get_installed_version", lambda: (True, "v0.0.30-beta.10"))
     assert mgr.select_version(channel="beta") is None
+
+
+def test_panel_update_lock_prevents_concurrent_runs(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from updater.panel.lock import PanelUpdateLock, is_panel_update_active
+
+    lock_path = tmp_path / "panel_update.lock"
+    monkeypatch.setenv("SENTINEL_UPDATE_LOCK_PATH", str(lock_path))
+    monkeypatch.delenv("_SENTINEL_UPDATE_LOCKED", raising=False)
+    monkeypatch.delenv("_SENTINEL_UPDATE_LOCK_FD", raising=False)
+
+    assert is_panel_update_active() is False
+
+    child_code = (
+        "import sys; "
+        "from updater.panel.lock import PanelUpdateLock; "
+        "lk = PanelUpdateLock(); "
+        "ok = lk.acquire(inherit_env=False); "
+        "print('ACQUIRED' if ok else 'BUSY', flush=True); "
+        "sys.stdin.readline(); "
+        "lk.release()"
+    )
+    panel_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    proc = subprocess.Popen(
+        [sys.executable, "-c", child_code],
+        cwd=panel_dir,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        status_line = proc.stdout.readline().strip()
+        assert status_line == "ACQUIRED"
+        assert is_panel_update_active() is True
+        competing = PanelUpdateLock()
+        assert competing.acquire(inherit_env=False) is False
+    finally:
+        if proc.stdin:
+            proc.stdin.write("\n")
+            proc.stdin.flush()
+        proc.wait(timeout=10)
+
+    assert is_panel_update_active() is False
+
+    # Same-process lock + simulated exec inheritance succeeds cleanly
+    local_lock = PanelUpdateLock()
+    assert local_lock.acquire(inherit_env=False) is True
+    try:
+        inherited_lock = PanelUpdateLock()
+        assert inherited_lock.acquire(inherit_env=True) is True
+    finally:
+        local_lock.release()
+    assert is_panel_update_active() is False
+
+
+def test_panel_update_status_and_already_running_apply(client, monkeypatch):
+    monkeypatch.setattr("backend.routes.system.settings_routes.update.check_auth", lambda req: True)
+    monkeypatch.setattr(
+        "backend.routes.system.settings_routes.update._check_github_release",
+        lambda force=False, channel=None: {"success": True, "current_version": "0.0.14", "latest_version": "0.0.15", "has_update": True},
+    )
+
+    def mock_agent(payload, timeout=3.0):
+        act = payload.get("action")
+        if act == "get_panel_update_status":
+            return {"success": True, "active": True}
+        if act == "trigger_panel_update":
+            return {"success": True, "already_running": True, "active": True, "msg": "busy"}
+        return None
+
+    monkeypatch.setattr("backend.routes.system.settings_routes.update._query_host_agent", mock_agent)
+
+    popen_calls = []
+    monkeypatch.setattr(
+        "backend.routes.system.settings_routes.update.panel_routes.subprocess.Popen",
+        lambda *a, **kw: popen_calls.append(a),
+    )
+
+    res_check = client.get("/api/system/settings/update/check?force=true")
+    assert res_check.status_code == 200
+    assert res_check.json()["update_in_progress"] is True
+
+    res_status = client.get("/api/system/settings/update/status")
+    assert res_status.status_code == 200
+    assert res_status.json() == {"success": True, "active": True}
+
+    res_apply = client.post("/api/system/settings/update/apply")
+    assert res_apply.status_code == 200
+    body = res_apply.json()
+    assert body["success"] is True
+    assert body["already_running"] is True
+    assert popen_calls == []
+
+
+def test_docker_compose_db_healthcheck_and_db_recovery(monkeypatch):
+    from types import SimpleNamespace
+    from updater.panel.docker import DockerManager
+
+    panel_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(panel_dir, "docker-compose.yml"), "r", encoding="utf-8") as f:
+        compose_txt = f.read()
+
+    assert "pg_isready" in compose_txt
+    assert "condition: service_healthy" in compose_txt
+    assert "SENTINEL_REQUIRE_POSTGRES=1" in compose_txt
+
+    ran_cmds = []
+
+    def fake_sub_run(cmd, **kwargs):
+        if cmd[:2] == ["docker", "inspect"]:
+            return SimpleNamespace(returncode=0, stdout="false\n", stderr="")
+        if "pg_isready" in cmd:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("updater.panel.docker.subprocess.run", fake_sub_run)
+    monkeypatch.setattr("updater.panel.docker.run_command", lambda cmd, **kw: ran_cmds.append(cmd))
+
+    mgr = DockerManager(project_dir="/tmp/test")
+    mgr._ensure_db_service_running(["docker", "compose"])
+    assert ["docker", "compose", "up", "-d", "db"] in ran_cmds

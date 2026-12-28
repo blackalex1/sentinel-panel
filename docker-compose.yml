@@ -12,6 +12,12 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./config/init-roles.sh:/docker-entrypoint-initdb.d/init-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\" -d \"$${POSTGRES_DB:-sentinel_db}\" -h 127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
 
   sentinel-panel:
     build: .
@@ -24,7 +30,8 @@ services:
       - NET_BIND_SERVICE
       - NET_RAW
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     volumes:
       - ./config:/app/config
       - ./bin:/app/bin
@@ -36,6 +43,7 @@ services:
       - /var/run/sentinel:/var/run/sentinel
     environment:
       - PYTHONUNBUFFERED=1
+      - SENTINEL_REQUIRE_POSTGRES=1
     env_file:
       - ./config/.env
     # ulimits:

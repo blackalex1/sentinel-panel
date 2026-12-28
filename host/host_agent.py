@@ -31,6 +31,25 @@ _host_agent_core_progress = {
 }
 
 
+_panel_update_dispatch_lock = threading.Lock()
+_active_panel_update_proc = None
+
+
+def _is_panel_update_running() -> bool:
+    """Return True if a host panel update child process or file lock is currently active."""
+    global _active_panel_update_proc
+    if _active_panel_update_proc is not None:
+        if _active_panel_update_proc.poll() is None:
+            return True
+        _active_panel_update_proc = None
+    try:
+        from updater.panel.lock import is_panel_update_active
+
+        return is_panel_update_active()
+    except Exception:
+        return False
+
+
 def _update_host_core_progress(data: dict) -> None:
     global _host_agent_core_progress
     _host_agent_core_progress.update(data)
@@ -179,6 +198,9 @@ def handle_client(conn):
                     dispatched = dispatch_agent_action(action, request)
                     if dispatched is not None:
                         response = dispatched
+                    elif action == "get_panel_update_status":
+                        with _panel_update_dispatch_lock:
+                            response = {"success": True, "active": _is_panel_update_running()}
                     elif action == "trigger_panel_update":
                         import subprocess
                         update_scripts = [
@@ -187,11 +209,28 @@ def handle_client(conn):
                             "update.sh",
                         ]
                         update_script = next((s for s in update_scripts if os.path.isfile(s)), None)
-                        if update_script:
-                            subprocess.Popen(["bash", update_script, "--auto"], start_new_session=True)
-                            response = {"success": True, "msg": "Служба обновления запущена на хост-сервере."}
-                        else:
-                            response = {"success": False, "msg": "Скрипт обновления update.sh не найден."}
+                        with _panel_update_dispatch_lock:
+                            if _is_panel_update_running():
+                                response = {
+                                    "success": True,
+                                    "already_running": True,
+                                    "active": True,
+                                    "msg": "Обновление панели уже выполняется на хост-сервере.",
+                                }
+                            elif update_script:
+                                global _active_panel_update_proc
+                                _active_panel_update_proc = subprocess.Popen(
+                                    ["bash", update_script, "--auto"],
+                                    start_new_session=True,
+                                )
+                                response = {
+                                    "success": True,
+                                    "already_running": False,
+                                    "active": True,
+                                    "msg": "Служба обновления запущена на хост-сервере.",
+                                }
+                            else:
+                                response = {"success": False, "msg": "Скрипт обновления update.sh не найден."}
                     elif action == "get_core_version":
                         bin_dir = _resolve_bin_dir()
                         try:

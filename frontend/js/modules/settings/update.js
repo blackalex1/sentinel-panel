@@ -7,6 +7,9 @@ let latestUpdateData = null;
 let latestCoreData = null;
 let currentUpdateChannel = "stable";
 let coreProgressPollInterval = null;
+let isApplyingPanelUpdate = false;
+let panelUpdatePollTimer = null;
+let panelUpdateBaselineVersion = "";
 
 function formatVersionDisplay(ver) {
     if (!ver) return "";
@@ -238,7 +241,13 @@ function renderUpdateUI(data) {
 
         if (btnApply) {
             ui.show("settings.update.applyPanelUpdateBtn", { display: "inline-flex" });
-            if (btnApplyText) btnApplyText.innerText = t("update_panel_btn_apply", { ver: data.latest_version });
+            if (data.update_in_progress) {
+                isApplyingPanelUpdate = true;
+                startPanelUpdatePolling(btnApply, data.latest_version || "");
+            } else {
+                btnApply.disabled = false;
+                if (btnApplyText) btnApplyText.innerText = t("update_panel_btn_apply", { ver: data.latest_version });
+            }
         }
     } else {
         ui.setState("settings.update.panelStatusBadge", "up_to_date", {
@@ -249,6 +258,59 @@ function renderUpdateUI(data) {
         ui.hide("settings.update.panelReleaseNotesContainer");
         ui.hide("settings.update.applyPanelUpdateBtn");
     }
+}
+
+function setPanelApplyButtonBusy(btnApply) {
+    if (!btnApply) return;
+    btnApply.disabled = true;
+    btnApply.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>${tHtml("update_panel_in_progress")}</span>`;
+}
+
+function startPanelUpdatePolling(btnApply, targetVer) {
+    if (!panelUpdateBaselineVersion && latestUpdateData?.current_version) {
+        panelUpdateBaselineVersion = String(latestUpdateData.current_version);
+    }
+    setPanelApplyButtonBusy(btnApply);
+    if (panelUpdatePollTimer) return;
+
+    let attempts = 0;
+    const maxAttempts = 150;
+    panelUpdatePollTimer = setInterval(async () => {
+        attempts++;
+        try {
+            const check = await fetch(`/api/system/settings/update/check?force=true&t=${Date.now()}`);
+            if (check.ok) {
+                const checkData = await check.json();
+                const inProgress = Boolean(checkData?.update_in_progress);
+                const versionChanged = Boolean(
+                    panelUpdateBaselineVersion &&
+                    checkData?.current_version &&
+                    checkData.current_version !== panelUpdateBaselineVersion
+                );
+                const targetReached = Boolean(
+                    !inProgress &&
+                    checkData &&
+                    (checkData.current_version === targetVer || versionChanged || !checkData.has_update)
+                );
+                if (targetReached) {
+                    clearInterval(panelUpdatePollTimer);
+                    panelUpdatePollTimer = null;
+                    isApplyingPanelUpdate = false;
+                    showToast(t("update_panel_done_reload", { ver: checkData.current_version }), "success");
+                    setTimeout(() => window.location.reload(), 1500);
+                    return;
+                }
+            }
+        } catch (e) {
+            // Container may be restarting
+        }
+        if (attempts >= maxAttempts) {
+            clearInterval(panelUpdatePollTimer);
+            panelUpdatePollTimer = null;
+            isApplyingPanelUpdate = false;
+            showToast(t("update_panel_still_running_toast"), "info");
+        }
+    }, 2500);
 }
 
 // ============================================================================
@@ -709,6 +771,7 @@ export function setupUpdateListeners() {
     const btnApply = ui.el("settings.update.applyPanelUpdateBtn");
     if (btnApply) {
         btnApply.addEventListener("click", async () => {
+            if (isApplyingPanelUpdate || btnApply.disabled) return;
             const targetVer = latestUpdateData?.latest_version || "N";
             const confirmed = await showConfirmDialog({
                 title: t("update_panel_modal_title"),
@@ -719,10 +782,11 @@ export function setupUpdateListeners() {
                 cancelText: t("btn_cancel")
             });
 
-            if (!confirmed) return;
+            if (!confirmed || isApplyingPanelUpdate) return;
 
-            btnApply.disabled = true;
-            btnApply.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>${tHtml("update_panel_in_progress")}</span>`;
+            isApplyingPanelUpdate = true;
+            panelUpdateBaselineVersion = String(latestUpdateData?.current_version || "");
+            setPanelApplyButtonBusy(btnApply);
             showToast(t("update_panel_started_toast"), "info");
 
             try {
@@ -731,42 +795,24 @@ export function setupUpdateListeners() {
                 });
 
                 if (res && res.success) {
-                    showToast(res.msg || t("update_initiated_toast"), "success");
-                    setTimeout(() => {
-                        let attempts = 0;
-                        const pollInterval = setInterval(async () => {
-                            attempts++;
-                            try {
-                                const check = await fetch(`/api/system/settings/update/check?force=true&t=${Date.now()}`);
-                                if (check.ok) {
-                                    const checkData = await check.json();
-                                    if (checkData && (checkData.current_version === targetVer || !checkData.has_update)) {
-                                        clearInterval(pollInterval);
-                                        showToast(t("update_panel_done_reload", { ver: checkData.current_version }), "success");
-                                        setTimeout(() => window.location.reload(), 1500);
-                                        return;
-                                    }
-                                }
-                            } catch (e) {
-                                // Container may be restarting
-                            }
-                            if (attempts > 30) {
-                                clearInterval(pollInterval);
-                                showToast(t("update_wait_reload"), "info");
-                                setTimeout(() => window.location.reload(), 1500);
-                            }
-                        }, 2500);
-                    }, 4000);
+                    if (res.already_running) {
+                        showToast(res.msg || t("update_panel_already_running_toast"), "info");
+                    } else {
+                        showToast(res.msg || t("update_initiated_toast"), "success");
+                    }
+                    setTimeout(() => startPanelUpdatePolling(btnApply, targetVer), 4000);
                 } else {
+                    isApplyingPanelUpdate = false;
                     showToast(res?.msg || t("update_start_fail"), "error");
                     btnApply.disabled = false;
                     btnApply.innerHTML = `<i class="fa-solid fa-bolt"></i> <span>${tHtml("update_panel_btn_apply", { ver: targetVer })}</span>`;
                 }
             } catch (err) {
+                isApplyingPanelUpdate = false;
                 console.error("Apply update error:", err);
                 showToast(t("update_send_cmd_error"), "error");
                 btnApply.disabled = false;
-                btnApply.innerHTML = `<i class="fa-solid fa-bolt"></i> <span>${escapeHtml(t("update_panel_btn_apply", { ver: targetVer }))}</span>`;
+                btnApply.innerHTML = `<i class="fa-solid fa-bolt"></i> <span>${tHtml("update_panel_btn_apply", { ver: targetVer })}</span>`;
             }
         });
     }

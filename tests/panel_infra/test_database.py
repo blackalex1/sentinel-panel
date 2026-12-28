@@ -337,3 +337,40 @@ def test_crud_add_helpers_recover_from_postgres_pk_desync(monkeypatch):
     assert non_pk_calls == []
 
 
+def test_connect_postgres_with_retry_fail_closed_when_required(monkeypatch):
+    import pytest as _pytest
+    import backend.config
+    import backend.database.connection as db_conn
+    from backend.database.seeding import init_db
+
+    monkeypatch.setattr(db_conn.time, "sleep", lambda _s: None)
+
+    def broken_engine(*args, **kwargs):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(db_conn, "create_engine", broken_engine)
+
+    # 1. Explicit requirement blocks silent SQLite fallback
+    monkeypatch.setenv("SENTINEL_REQUIRE_POSTGRES", "1")
+    monkeypatch.delenv("SENTINEL_ALLOW_SQLITE_FALLBACK", raising=False)
+    with _pytest.raises(RuntimeError, match="SQLite fallback disabled"):
+        db_conn.connect_postgres_with_retry("postgresql://u:p@127.0.0.1:5432/db", max_attempts=2, retry_delay=0)
+
+    # init_db also refuses silent SQLite fallback when admin PostgreSQL URL fails and required
+    orig_admin = backend.config.settings.DATABASE_ADMIN_URL
+    monkeypatch.setattr(backend.config.settings, "DATABASE_ADMIN_URL", "postgresql://postgres:p@127.0.0.1:5432/sentinel_db")
+    try:
+        with _pytest.raises(RuntimeError, match="SQLite fallback disabled"):
+            init_db()
+    finally:
+        monkeypatch.setattr(backend.config.settings, "DATABASE_ADMIN_URL", orig_admin)
+
+    # 2. Explicit opt-out or unset SENTINEL_REQUIRE_POSTGRES permits dev SQLite fallback
+    monkeypatch.setenv("SENTINEL_ALLOW_SQLITE_FALLBACK", "1")
+    assert db_conn.connect_postgres_with_retry("postgresql://u:p@127.0.0.1:5432/db", max_attempts=2, retry_delay=0) is None
+
+    monkeypatch.delenv("SENTINEL_ALLOW_SQLITE_FALLBACK", raising=False)
+    monkeypatch.delenv("SENTINEL_REQUIRE_POSTGRES", raising=False)
+    assert db_conn.connect_postgres_with_retry("postgresql://u:p@127.0.0.1:5432/db", max_attempts=2, retry_delay=0) is None
+
+

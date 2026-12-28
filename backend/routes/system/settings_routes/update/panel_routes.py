@@ -107,6 +107,20 @@ async def restart_panel_api(request: Request):
     )
 
 
+def _check_panel_update_in_progress() -> bool:
+    """Query HostAgent / local update lock to determine whether an upgrade is currently active."""
+    agent_fn = pkg_fn("_query_host_agent", query_host_agent)
+    resp = agent_fn({"action": "get_panel_update_status"}, 1.0)
+    if isinstance(resp, dict) and resp.get("success"):
+        return bool(resp.get("active", False))
+    try:
+        from updater.panel.lock import is_panel_update_active
+
+        return is_panel_update_active()
+    except Exception:
+        return False
+
+
 @router.get("/api/system/settings/update/check")
 async def check_update(request: Request, force: bool = Query(False), channel: Optional[str] = Query(None)):
     """Check for latest Sentinel Panel release via Go sentinel-core."""
@@ -114,7 +128,19 @@ async def check_update(request: Request, force: bool = Query(False), channel: Op
         return pkg_fn("decoy_response", decoy_response)()
     res_fn = pkg_fn("_check_github_release", check_panel_release)
     result = await asyncio.to_thread(res_fn, force=force, channel=channel)
-    return JSONResponse(content=result)
+    in_progress = await asyncio.to_thread(_check_panel_update_in_progress)
+    payload = dict(result) if isinstance(result, dict) else {"result": result}
+    payload["update_in_progress"] = bool(in_progress)
+    return JSONResponse(content=payload)
+
+
+@router.get("/api/system/settings/update/status")
+async def get_panel_update_status(request: Request):
+    """Return whether a background Sentinel Panel update is currently running."""
+    if not pkg_fn("check_auth", check_auth)(request):
+        return pkg_fn("decoy_response", decoy_response)()
+    active = await asyncio.to_thread(_check_panel_update_in_progress)
+    return JSONResponse(content={"success": True, "active": bool(active)})
 
 
 @router.post("/api/system/settings/update/apply")
@@ -124,13 +150,31 @@ async def apply_update(request: Request):
         return pkg_fn("decoy_response", decoy_response)()
 
     logger.info("Initiating Sentinel Panel update...")
+    lang = get_lang(request)
     applied = False
+    already_running = False
     details = ""
 
     resp = await asyncio.to_thread(pkg_fn("_query_host_agent", query_host_agent), {"action": "trigger_panel_update"}, 3.0)
     if isinstance(resp, dict) and resp.get("success"):
         applied = True
-        details = resp.get("msg", t("update_host_agent_accepted", lang=get_lang(request), category="backend"))
+        already_running = bool(resp.get("already_running", False))
+        details = (
+            t("update_panel_already_running", lang=lang, category="backend")
+            if already_running
+            else resp.get("msg", t("update_host_agent_accepted", lang=lang, category="backend"))
+        )
+
+    if not applied:
+        try:
+            from updater.panel.lock import is_panel_update_active
+
+            if is_panel_update_active():
+                applied = True
+                already_running = True
+                details = t("update_panel_already_running", lang=lang, category="backend")
+        except Exception:
+            pass
 
     panel_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))))
     if not applied:
@@ -139,7 +183,7 @@ async def apply_update(request: Request):
                 try:
                     subprocess.Popen(["bash", p, "--auto"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                     applied = True
-                    details = t("update_script_started", lang=get_lang(request), category="backend", script=p)
+                    details = t("update_script_started", lang=lang, category="backend", script=p)
                     break
                 except Exception as e:
                     logger.warning(f"Failed to spawn {p}: {e}")
@@ -156,17 +200,18 @@ async def apply_update(request: Request):
                     start_new_session=True,
                 )
                 applied = True
-                details = t("update_docker_pull_started", lang=get_lang(request), category="backend")
+                details = t("update_docker_pull_started", lang=lang, category="backend")
             except Exception as e:
-                details = t("update_docker_start_error", lang=get_lang(request), category="backend", error=e)
+                details = t("update_docker_start_error", lang=lang, category="backend", error=e)
         elif not details:
-            details = t("update_container_manual_hint", lang=get_lang(request), category="backend")
+            details = t("update_container_manual_hint", lang=lang, category="backend")
 
     invalidate = pkg_fn("_invalidate_update_caches", invalidate_update_caches)
     invalidate()
     return JSONResponse(
         content={
             "success": applied,
-            "msg": details or t("update_panel_reloading", lang=get_lang(request), category="backend"),
+            "already_running": already_running,
+            "msg": details or t("update_panel_reloading", lang=lang, category="backend"),
         }
     )

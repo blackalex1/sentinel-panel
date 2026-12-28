@@ -2,6 +2,9 @@ import ctypes
 import json
 import os
 import pytest
+
+pytestmark = pytest.mark.xdist_group("core_ops")
+
 from backend.sentinel_core_bridge import (
     get_capabilities_schema,
     get_routing_presets,
