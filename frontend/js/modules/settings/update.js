@@ -11,14 +11,16 @@ let isApplyingPanelUpdate = false;
 let panelUpdatePollTimer = null;
 let panelUpdateBaselineVersion = "";
 
-function formatVersionDisplay(ver) {
+export function formatVersionDisplay(ver) {
     if (!ver) return "";
     const trimmed = String(ver).trim();
-    const isTextOnly = /^(не|not|установлен|installed)/i.test(trimmed);
-    if (isTextOnly || trimmed.startsWith("v") || trimmed.includes("dev")) {
+    if (!trimmed) return "";
+    const isTextOnly = /^(не|not|установлен|installed|unknown|latest)/i.test(trimmed);
+    if (isTextOnly || trimmed.includes("dev")) {
         return trimmed;
     }
-    return `v${trimmed}`;
+    const stripped = trimmed.replace(/^v+/i, "");
+    return stripped ? `v${stripped}` : "";
 }
 
 function setAlertBannerContent(alertEl, iconClass, text) {
@@ -209,13 +211,14 @@ function renderUpdateUI(data) {
 
     if (data.has_update) {
         const isPre = Boolean(data.is_prerelease);
+        const latestVerText = formatVersionDisplay(data.latest_version);
         ui.setState(
             "settings.update.panelStatusBadge",
             isPre ? "update_beta" : "update_available",
             {
                 text: isPre
-                    ? t("update_panel_badge_beta", { ver: data.latest_version })
-                    : t("update_panel_badge_avail", { ver: data.latest_version }),
+                    ? t("update_panel_badge_beta", { ver: latestVerText })
+                    : t("update_panel_badge_avail", { ver: latestVerText }),
             }
         );
 
@@ -223,8 +226,8 @@ function renderUpdateUI(data) {
         ui.show("settings.update.panelAlertBox", { display: "block" });
         ui.setState("settings.update.panelAlertTitle", isPre ? "beta" : "danger", {
             text: isPre
-                ? t("update_panel_alert_beta", { ver: data.latest_version })
-                : t("update_panel_alert_avail", { ver: data.latest_version }),
+                ? t("update_panel_alert_beta", { ver: latestVerText })
+                : t("update_panel_alert_avail", { ver: latestVerText }),
         });
         if (alertDesc) {
             alertDesc.innerText = isPre
@@ -246,7 +249,7 @@ function renderUpdateUI(data) {
                 startPanelUpdatePolling(btnApply, data.latest_version || "");
             } else {
                 btnApply.disabled = false;
-                if (btnApplyText) btnApplyText.innerText = t("update_panel_btn_apply", { ver: data.latest_version });
+                if (btnApplyText) btnApplyText.innerText = t("update_panel_btn_apply", { ver: latestVerText });
             }
         }
     } else {
@@ -296,7 +299,7 @@ function startPanelUpdatePolling(btnApply, targetVer) {
                     clearInterval(panelUpdatePollTimer);
                     panelUpdatePollTimer = null;
                     isApplyingPanelUpdate = false;
-                    showToast(t("update_panel_done_reload", { ver: checkData.current_version }), "success");
+                    showToast(t("update_panel_done_reload", { ver: formatVersionDisplay(checkData.current_version) }), "success");
                     setTimeout(() => window.location.reload(), 1500);
                     return;
                 }
@@ -437,13 +440,14 @@ function renderCoreUI(data) {
 
     if (data.has_update) {
         const isPre = Boolean(data.latest_is_prerelease);
+        const latestCoreText = formatVersionDisplay(data.latest_version);
         ui.setState(
             "settings.update.coreStatusBadge",
             isPre ? "update_beta" : "update_available",
             {
                 text: isPre
-                    ? t("update_core_badge_beta", { ver: data.latest_version })
-                    : t("update_core_badge_avail", { ver: data.latest_version }),
+                    ? t("update_core_badge_beta", { ver: latestCoreText })
+                    : t("update_core_badge_avail", { ver: latestCoreText }),
             }
         );
 
@@ -451,8 +455,8 @@ function renderCoreUI(data) {
         ui.show("settings.update.coreAlertBox", { display: "block" });
         ui.setState("settings.update.coreAlertTitle", isPre ? "beta" : "danger", {
             text: isPre
-                ? t("update_core_alert_beta", { ver: data.latest_version })
-                : t("update_core_alert_avail", { ver: data.latest_version }),
+                ? t("update_core_alert_beta", { ver: latestCoreText })
+                : t("update_core_alert_avail", { ver: latestCoreText }),
         });
         if (alertDesc) {
             alertDesc.innerText = isPre
@@ -462,7 +466,7 @@ function renderCoreUI(data) {
 
         if (btnApply) {
             ui.show("settings.update.applyCoreUpdateBtn", { display: "inline-flex" });
-            if (btnApplyText) btnApplyText.innerText = t("update_core_btn_apply", { ver: data.latest_version });
+            if (btnApplyText) btnApplyText.innerText = t("update_core_btn_apply", { ver: latestCoreText });
         }
     } else {
         ui.setState("settings.update.coreStatusBadge", "up_to_date", { text: t("update_core_badge_uptodate") });
@@ -759,7 +763,7 @@ export function setupUpdateListeners() {
         showToast(t("update_panel_checking_toast"), "info");
         const res = await checkPanelUpdates(true);
         if (res && res.has_update) {
-            showToast(t("update_panel_new_ver_toast", { ver: res.latest_version }), "success");
+            showToast(t("update_panel_new_ver_toast", { ver: formatVersionDisplay(res.latest_version) }), "success");
         } else if (res && res.success) {
             showToast(t("update_panel_latest_toast"), "success");
         } else {
@@ -772,7 +776,8 @@ export function setupUpdateListeners() {
     if (btnApply) {
         btnApply.addEventListener("click", async () => {
             if (isApplyingPanelUpdate || btnApply.disabled) return;
-            const targetVer = latestUpdateData?.latest_version || "N";
+            const rawTargetVer = latestUpdateData?.latest_version || "";
+            const targetVer = formatVersionDisplay(rawTargetVer) || rawTargetVer;
             const confirmed = await showConfirmDialog({
                 title: t("update_panel_modal_title"),
                 message: t("update_panel_modal_msg", { ver: targetVer }),
@@ -800,7 +805,7 @@ export function setupUpdateListeners() {
                     } else {
                         showToast(res.msg || t("update_initiated_toast"), "success");
                     }
-                    setTimeout(() => startPanelUpdatePolling(btnApply, targetVer), 4000);
+                    setTimeout(() => startPanelUpdatePolling(btnApply, rawTargetVer), 4000);
                 } else {
                     isApplyingPanelUpdate = false;
                     showToast(res?.msg || t("update_start_fail"), "error");
@@ -822,7 +827,7 @@ export function setupUpdateListeners() {
         showToast(t("update_core_checking_toast"), "info");
         const res = await checkCoreUpdates(true);
         if (res && res.has_update) {
-            showToast(t("update_core_new_ver_toast", { ver: res.latest_version }), "success");
+            showToast(t("update_core_new_ver_toast", { ver: formatVersionDisplay(res.latest_version) }), "success");
         } else if (res && res.success) {
             showToast(t("update_core_latest_toast"), "success");
         } else {
@@ -838,7 +843,8 @@ export function setupUpdateListeners() {
     // 5. Core Apply (Update)
     ui.on("settings.update.applyCoreUpdateBtn", "click", async () => {
         const selectedVer = ui.getValue("settings.update.coreVersionSelect") || latestCoreData?.latest_version || "";
-        const displayVer = selectedVer || latestCoreData?.latest_version || "latest";
+        const rawDisplayVer = selectedVer || latestCoreData?.latest_version || "latest";
+        const displayVer = formatVersionDisplay(rawDisplayVer) || rawDisplayVer;
 
         const confirmed = await showConfirmDialog({
             title: t("update_core_modal_title"),
@@ -859,7 +865,7 @@ export function setupUpdateListeners() {
         const isValidCurrSemver = /^v?\d+\.\d+/.test(currVer.trim());
         const selectedVer = ui.getValue("settings.update.coreVersionSelect") || (isValidCurrSemver ? currVer : "") || latestCoreData?.latest_version || "";
         const cleanTarget = /^v?\d+\.\d+/.test(selectedVer.trim()) ? selectedVer.trim() : "";
-        const displayVer = cleanTarget || t("update_core_latest_genitive");
+        const displayVer = cleanTarget ? formatVersionDisplay(cleanTarget) : t("update_core_latest_genitive");
 
         const confirmed = await showConfirmDialog({
             title: t("update_core_reinstall_modal_title"),

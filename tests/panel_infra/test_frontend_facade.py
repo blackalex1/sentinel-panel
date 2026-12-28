@@ -2200,9 +2200,49 @@ if (activeRafs.size !== 0 || mascot._loopActive) {{
   throw new Error("Expected hidden tab to cancel mascot loop and clear active rAFs");
 }}
 
-mascot.destroy();
-console.log("GPU_OPTIMIZATIONS_AND_PERF_LITE_OK");
-"""
+    mascot.destroy();
+    console.log("GPU_OPTIMIZATIONS_AND_PERF_LITE_OK");
+    """
     res = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=15)
     assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
     assert "GPU_OPTIMIZATIONS_AND_PERF_LITE_OK" in res.stdout
+
+
+def test_update_version_display_avoids_double_v_prefix():
+    """Ensure locale templates and formatVersionDisplay never render double 'vv' prefixes."""
+    for lang in ("ru", "en"):
+        data = json.loads((PANEL_DIR / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+        fe = data["frontend"]
+        for key, val in fe.items():
+            if key.startswith("update_panel_") or key.startswith("update_core_"):
+                assert "v{ver}" not in str(val), f"Found duplicate 'v{{ver}}' template in {lang}.json frontend.{key}: {val!r}"
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node binary not available")
+
+    update_url = (FRONTEND_DIR / "js" / "modules" / "settings" / "update.js").resolve().as_uri()
+    script = f"""
+globalThis.localStorage = {{ getItem() {{ return "ru"; }}, setItem() {{}} }};
+globalThis.window = {{ addEventListener() {{}}, dispatchEvent() {{}}, location: {{ pathname: "/", search: "" }} }};
+globalThis.document = {{ addEventListener() {{}}, removeEventListener() {{}}, querySelector() {{ return null; }}, querySelectorAll() {{ return []; }} }};
+const {{ formatVersionDisplay }} = await import({update_url!r});
+const cases = [
+  ["0.0.14", "v0.0.14"],
+  ["v0.0.14", "v0.0.14"],
+  ["V0.0.14", "v0.0.14"],
+  ["vv0.0.14", "v0.0.14"],
+  ["installed", "installed"],
+  ["", ""],
+];
+for (const [inp, expected] of cases) {{
+  const got = formatVersionDisplay(inp);
+  if (got !== expected) {{
+    throw new Error(`formatVersionDisplay(${{inp}}) returned ${{got}}, expected ${{expected}}`);
+  }}
+}}
+console.log("UPDATE_VERSION_PREFIX_OK");
+"""
+    res = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=15)
+    assert res.returncode == 0, f"Node test failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert "UPDATE_VERSION_PREFIX_OK" in res.stdout
